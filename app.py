@@ -256,6 +256,20 @@ GRANDFATHER_DAYS = int(os.environ.get("GRANDFATHER_DAYS", "365"))
 # the expiry copy simply says pricing is coming.
 PRICE_LABEL = os.environ.get("PRICE_LABEL", "").strip()
 
+# **Nexora is free for everyone while it is unlaunched, and this is the switch.**
+# A tester's free month ran out and he was shown a paywall for a product that
+# has never been sold -- the trial clock started at signup and kept running
+# through a private beta, so the people finding the bugs were the first to be
+# locked out of the AI features and syncing.
+#
+# OFF by default on purpose. Turning billing on is a decision with a price
+# attached, so it has to be made deliberately (`BILLING_ENABLED=1` on Render)
+# rather than arriving because a date passed. Nothing else changes: trials are
+# still started, referrals still credited, expiries still stored, so flipping
+# it on later picks up exactly where this left off.
+BILLING_ENABLED = os.environ.get("BILLING_ENABLED", "0").strip().lower() in (
+    "1", "true", "yes", "on")
+
 # The public outline reader: the one endpoint strangers can spend money on.
 # One Gemini call each, roughly a cent, so the ceiling is what keeps the bill
 # predictable. Raise it when there is revenue behind it.
@@ -1453,6 +1467,15 @@ def _entitlement(user, now=None):
     now = now or datetime.utcnow()
     paid_until = user.paid_until
     trial_ends = user.trial_ends_at
+
+    # While Nexora is unlaunched nobody is behind a paywall, and this is the
+    # only place that has to know. `_entitlement` is what every gate consults,
+    # so answering here covers the decorator, the extension's inline check,
+    # the Canvas path and the banner in one -- and it covers an account whose
+    # trial ALREADY ran out, which a longer TRIAL_DAYS would not.
+    if not BILLING_ENABLED:
+        return {"active": True, "state": "free", "until": None, "days_left": None,
+                "message": ""}
 
     if paid_until and paid_until > now:
         left = (paid_until - now).days
@@ -15343,6 +15366,12 @@ def _inject_contact():
     """
     return {"contact_email": SUPPORT_EMAIL,
             "trial_days": TRIAL_DAYS,
+            # Beside `trial_days` for exactly the reason that one is here: the
+            # public pages quote the trial as fact, and while billing is off
+            # "Free for 30 days" is a promise that UNDERSTATES what is on
+            # offer. One flag, read in the same place as the number it
+            # qualifies, so the two cannot drift apart.
+            "billing_enabled": BILLING_ENABLED,
             # Quoted to the student on the profile form and enforced by
             # _password_problem. Two copies of a number drift.
             "min_password_length": MIN_PASSWORD_LENGTH,
@@ -15844,6 +15873,18 @@ def _config_report():
 
     def add(level, title, detail, effect):
         findings.append({"level": level, "title": title, "detail": detail, "effect": effect})
+
+    # "warning", not a new "info" level: the template styles critical/warning/ok
+    # and the sort order knows those three, so an invented level renders a
+    # colourless dot and sorts last -- which is where something you must not
+    # forget on launch day should never be.
+    if not BILLING_ENABLED:
+        add("warning", "Nexora is free for everyone",
+            "BILLING_ENABLED is off, so _entitlement reports every account active.",
+            "Right for an unlaunched product, and the one setting that will be easy to "
+            "forget on launch day: until it is set to 1, nobody is ever asked to pay and "
+            "no expiry is enforced. Trials and referrals are still being recorded, so "
+            "turning it on resumes from the dates already stored.")
 
     gemini = (os.environ.get("GEMINI_API_KEY", "").strip()
               or os.environ.get("GOOGLE_API_KEY", "").strip())

@@ -2939,7 +2939,37 @@ Every session carries `focus` (a verb and an object) and `reason` (what it is
 worth, when it is due). "Study BIOL for 90 minutes" is the advice that makes
 plans useless.
 
-## Access: a free month, then paid
+## Access: free while unlaunched, and a switch for later
+
+**`BILLING_ENABLED` is off by default and Nexora is free for everyone.**
+Reported with a screenshot: a tester opened the grade calculator and was told
+*"Your free month has ended ... syncing and the AI features need a
+subscription"* -- for a product that has never been sold. The trial clock
+starts at signup and kept running through a private beta, so the people
+finding the bugs were the first ones locked out.
+
+Off, `_entitlement` returns `{"active": True, "state": "free", "message": ""}`
+before it looks at any date. That is the whole change, and it works because
+`_entitlement` is the single gate -- the decorator, the extension's inline
+check, the Canvas path and the banner all come free together. **It also
+reaches an account that has ALREADY expired**, which raising `TRIAL_DAYS`
+would not: that student's expiry is a stored timestamp they are already past.
+
+It is a switch rather than a deletion, and the trial, the referral credit and
+the read-only expiry are all still live underneath -- trials are still
+started, referrals still credited, expiries still written. The launch is
+`BILLING_ENABLED=1` on Render and the gate picks up exactly where it left off,
+with the dates it has been recording the whole time.
+`tests/test_access_and_referral.py` switches it on for the whole module so
+none of that machinery rots while it is unreachable, and
+`tests/test_billing_disabled.py` pins both directions.
+
+Turning it on is a decision with a price attached, so it has to be made
+deliberately rather than arriving because a date passed. One thing to fix
+first: `/signup`, the landing page and the public reader still say "Free for
+{{ trial_days }} days", which understates what is currently on offer.
+
+## How the paid tier works, when it is switched on
 
 `_entitlement(user)` is the only thing any gate consults. Two screens
 disagreeing about whether someone has paid is the same class of bug as two

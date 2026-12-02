@@ -38,6 +38,24 @@ def expire(email):
     set_access(email, trial_ends=datetime.utcnow() - timedelta(days=1))
 
 
+@pytest.fixture(autouse=True)
+def billing_on():
+    """Nexora ships with billing OFF while it is unlaunched, so the machinery
+    in this file has to be switched on to be tested at all.
+
+    It is pinned here rather than deleted because the trial, the referral
+    credit and the read-only expiry are all still correct and all still
+    wanted -- the launch flips one environment variable and they take over
+    again. A feature nobody exercises is a feature that has quietly rotted by
+    the time it is turned on.
+    """
+    import app as nexora
+    was = nexora.BILLING_ENABLED
+    nexora.BILLING_ENABLED = True
+    yield
+    nexora.BILLING_ENABLED = was
+
+
 # ------------------------------------------------------------- the trial
 
 def test_a_new_account_gets_a_free_month(client):

@@ -524,10 +524,38 @@ def test_no_public_page_promises_free_forever(client, path):
 def test_the_trial_length_comes_from_the_setting(client, path):
     """Not typed into the template. TRIAL_DAYS is an environment variable, so a
     hardcoded number is wrong the moment it is changed -- and nobody edits a
-    marketing page because they changed a setting."""
+    marketing page because they changed a setting.
+
+    Billing is switched on for this, because that is the only state in which
+    the pages make the claim at all. The invariant is about where the number
+    comes FROM, not about it always being on screen."""
     import app as nexora
-    body = client.get(path).get_data(as_text=True)
+    was = nexora.BILLING_ENABLED
+    nexora.BILLING_ENABLED = True
+    try:
+        body = client.get(path).get_data(as_text=True)
+    finally:
+        nexora.BILLING_ENABLED = was
     assert f"{nexora.TRIAL_DAYS} days" in body, f"{path} does not quote TRIAL_DAYS"
+
+
+@pytest.mark.parametrize("path", PRICING_PAGES)
+def test_no_public_page_sells_a_trial_while_everything_is_free(client, path):
+    """While `BILLING_ENABLED` is off there is no trial to run out, so quoting
+    one understates what is on offer and starts a clock in the reader's head
+    that is not running. The same drift `trial_days` was put in the context
+    processor to prevent, one step further on: the number was already shared,
+    and what was still hardcoded was the ASSUMPTION that a limit applies."""
+    import app as nexora
+    was = nexora.BILLING_ENABLED
+    nexora.BILLING_ENABLED = False
+    try:
+        body = client.get(path).get_data(as_text=True).lower()
+    finally:
+        nexora.BILLING_ENABLED = was
+    assert f"free for {nexora.TRIAL_DAYS} days" not in body, (
+        f"{path} still sells a {nexora.TRIAL_DAYS}-day trial while billing is off")
+    assert "days are up" not in body, f"{path} still counts down a trial"
 
 
 def test_the_corpus_claim_matches_the_corpus(client):

@@ -255,7 +255,7 @@ footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--fg-3);fo
       {% endif %}
       <a class="btn quiet" href="#grades">See it read an outline</a>
     </div>
-    <p class="microcopy rv">Free for {{ trial_days }} days. No card.</p>
+    <p class="microcopy rv">{% if billing_enabled %}Free for {{ trial_days }} days. No card.{% else %}Free while we are in beta. No card.{% endif %}</p>
   </div></div></section>
 
   <div class="proof"><div class="shell proof-in">

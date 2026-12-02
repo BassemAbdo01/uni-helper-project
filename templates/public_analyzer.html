@@ -116,7 +116,7 @@
       <p>
         Make an account and Nexora saves this course, tracks every mark, connects to
         your Brightspace or Canvas so deadlines arrive on their own, and builds a
-        study plan around your timetable. Free for {{ trial_days }} days, no card.
+        study plan around your timetable. {% if billing_enabled %}Free for {{ trial_days }} days, no card.{% else %}Free while we are in beta, no card.{% endif %}
       </p>
       <a href="{{ url_for('signup') }}">Create my account</a>
       <small>Your outline is not stored unless you do.</small>
