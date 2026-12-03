@@ -1362,6 +1362,37 @@ class CourseColour(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class CourseTarget(db.Model):
+    """The mark a student is actually aiming for in a course.
+
+    `_compute_official_result` has always taken a `target` and computed
+    `needed_average` and `required_final` from it -- but it defaulted to 50,
+    so every screen except the grade calculator's own box answered "what do I
+    need to PASS". For a student holding a B+ that is the wrong question, and
+    the one they came to ask was "what do I need to KEEP this".
+
+    Its own table rather than a column on `CourseOutlineProfile`, for the same
+    reason `CourseColour` is one: the profile is Nexora's reading of the
+    outline and is rewritten whenever the outline is re-analysed, while this is
+    the student's own decision and must outlive that. Per account, not per
+    browser, because a target is the thing every other number on the page is
+    now measured against.
+
+    The percentage is what is stored and `letter` is only how it was CHOSEN --
+    a label, kept so the page can say "B+ (77%)" rather than a bare number.
+    Storing the letter alone would re-resolve against a scale the student may
+    later edit, and the target would move without them touching it.
+    """
+    __tablename__ = "course_target"
+    id = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    course_full = db.Column(db.String(40), nullable=False, index=True)
+    target = db.Column(db.Float, default=50.0)
+    letter = db.Column(db.String(4), default="")
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class AcademicUpdate(db.Model):
     id = db.Column(db.String(64), primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
@@ -8667,6 +8698,60 @@ def _at_risk_courses(user_id):
     return risky
 
 
+def _target_pressure(user_id):
+    """{course: (multiplier, note)} for courses falling behind a SET target.
+
+    `_at_risk_courses` answers "is this course failing", which is the floor.
+    This answers "is this course going to miss what the student said they
+    wanted", which is the question a plan is actually for -- a student holding
+    a B+ and aiming at an A- is not at risk and is still the course that needs
+    the hours.
+
+    Three gates, and none of them is optional:
+
+    - **Only a target the student SET.** `_course_target` falls back to a bare
+      pass, and treating that fallback as a goal would make every course with
+      a confirmed outline start pulling hours the moment this shipped --
+      reshaping a plan nobody asked to reshape. The `grading_scale_configured`
+      rule: Nexora's guess must never be presented as the student's answer.
+    - **Only while it is still reachable.** If even full marks on what is left
+      cannot get there, extra revision cannot buy it, and spending a student's
+      evenings on an arithmetically settled target is worse than saying
+      nothing. A course that is also FAILING is still caught by
+      `_at_risk_courses`, which is the signal that matters then.
+    - **Only on a gap that is real.** Needing a couple of points more than the
+      current average is ordinary; `_course_standing` already ignores a course
+      marked on under 5% of its weight for the same reason, because one 2%
+      quiz is not evidence.
+    """
+    pressure = {}
+    for row in CourseTarget.query.filter_by(user_id=user_id).all():
+        course = row.course_full
+        try:
+            result, error = _compute_official_result(user_id, course)
+        except Exception:
+            continue
+        if error or not result or not result.get("target_saved"):
+            continue
+        needed = result.get("needed_average")
+        target = result.get("target")
+        ceiling = result.get("max_with_perfect_final")
+        if needed is None or target is None:
+            continue
+        if ceiling is not None and float(ceiling) + 0.05 < float(target):
+            continue
+        standing = result.get("current_on_completed")
+        if standing is None or not result.get("completed_weight"):
+            continue
+        gap = float(needed) - float(standing)
+        label = result.get("target_label") or "%g%%" % float(target)
+        if gap >= 15:
+            pressure[course] = (1.5, f"you need {needed:.0f}% from here to reach {label}")
+        elif gap >= 6:
+            pressure[course] = (1.2, f"you need {needed:.0f}% from here to reach {label}")
+    return pressure
+
+
 # What counts as an exam when a student says "midterms and finals only". A
 # "test" belongs here: in most courses it is a midterm under another name, and
 # leaving it out would drop the very thing they are worried about.
@@ -8760,6 +8845,10 @@ def _study_items(user_id, today=None, pref=None):
     weights = _component_weights(user_id)
     standing = _course_standing(user_id)
     at_risk = _at_risk_courses(user_id)
+    # Falling short of a target the student SET. Computed once for the
+    # plan, not per item: _compute_official_result runs two queries per
+    # course and a plan walks every deadline.
+    behind = _target_pressure(user_id)
     learned = _learned_effort(user_id)
     briefs = {}
     horizon = today + timedelta(days=STUDY_HORIZON_DAYS + 21)
@@ -8819,6 +8908,12 @@ def _study_items(user_id, today=None, pref=None):
             elif average >= 85:
                 priority *= 0.8
                 note = f"you are at {average:.0f}% here already"
+        # Checked BEFORE at_risk so a failing rule still has the last word on
+        # the note: missing an A- is a disappointment, failing is the course.
+        if course in behind:
+            multiplier, behind_note = behind[course]
+            priority *= multiplier
+            note = behind_note
         if course in at_risk:
             # A mandatory rule that is currently failing outranks arithmetic.
             priority *= 1.9
@@ -8828,6 +8923,9 @@ def _study_items(user_id, today=None, pref=None):
         extra_hours = 0.0
         if average is not None and average < 55 and hours:
             extra_hours = hours * 0.4
+        elif course in behind and hours and behind[course][0] >= 1.5:
+            # Short of the target they named, and it is still winnable.
+            extra_hours = hours * 0.25
         hours += extra_hours
 
         # What the outline says this particular assessment covers, if the
@@ -11163,9 +11261,48 @@ def _is_bonus_row(row):
                           f"{row.name or ''} {row.category or ''}", re.I))
 
 
-def _compute_official_result(user_id, course, target=50.0, assumed_other_average=100.0):
+DEFAULT_TARGET_GRADE = 50.0
+
+
+def _course_target(user_id, course):
+    """{"target", "letter", "label", "saved"} -- the mark this course is aimed at.
+
+    One definition, for the reason `_student_course_colours` and `_term_meta`
+    are one definition: the dashboard card, the planner, Ask-the-outline and
+    the grade calculator all say what the student still needs, and two screens
+    measuring that against different targets is the same class of bug as two
+    screens disagreeing about whether someone passed.
+
+    `saved` is what separates a target the student CHOSE from Nexora's fallback
+    of a bare pass, and nothing may present the fallback as a goal -- the
+    `grading_scale_configured` distinction. A student who has not set one is
+    not aiming at 50; they have not said.
+    """
+    row = CourseTarget.query.filter_by(user_id=user_id, course_full=course).first()
+    if not row or row.target is None:
+        return {"target": DEFAULT_TARGET_GRADE, "letter": "", "saved": False,
+                "label": "a pass"}
+    value = max(0.0, min(100.0, float(row.target)))
+    letter = (row.letter or "").strip()
+    return {"target": value, "letter": letter, "saved": True,
+            "label": f"{letter} ({value:g}%)" if letter else f"{value:g}%"}
+
+
+def _compute_official_result(user_id, course, target=None, assumed_other_average=100.0):
     """Single source of truth for a student's official grade, pass/fail
     status, and pass-rule results for a course.
+
+    `target` of None means "use whatever this course is aimed at" -- the saved
+    one, else a bare pass. It is resolved HERE rather than at the four call
+    sites so that a student who sets a target sees it honoured on the dashboard
+    card, in the planner and in Ask, not only in the box they typed it into.
+    A caller with a target of its own (the calculator's box, a question naming
+    a mark) still passes it and is unaffected.
+
+    The target cannot move PASS/FAIL. `official_status` is decided by
+    `pass_ok` and `official_grade`; the target only feeds `needed_average` and
+    `required_final`. That has to stay true: a student aiming at an A must
+    never be told they failed a course they passed.
 
     Both the interactive grade-outcomes endpoint (the "Official Result"
     panel) and the Ask Nexora AI chat call this SAME function -- so the chat
@@ -11176,6 +11313,9 @@ def _compute_official_result(user_id, course, target=50.0, assumed_other_average
     Returns (result_dict, error) where error is None on success, or
     (message, status_code, confirmation_required) on failure.
     """
+    aim=_course_target(user_id,course)
+    if target is None: target=aim['target']
+    else: aim={'target':float(target),'letter':'','saved':False,'label':f"{float(target):g}%"}
     rows=GradeEntry.query.filter_by(user_id=user_id,course_full=course).all()
     profile=CourseOutlineProfile.query.filter_by(user_id=user_id,course_full=course).first()
     try: analysis=json.loads(profile.grading_json or '{}') if profile else {}
@@ -11245,7 +11385,7 @@ def _compute_official_result(user_id, course, target=50.0, assumed_other_average
         if official_status=='FAIL':
             decorated['letter_grade']=_fail_letter(user_id)
         return {
-            'mode':'multiple_options','target':target,'options':evaluated,'best_option':best,
+            'mode':'multiple_options','target':target,'target_label':aim['label'],'target_saved':aim['saved'],'target_letter':aim['letter'],'options':evaluated,'best_option':best,
             'official_grade':official_grade,'official_status':official_status,'pass_rules':rule_results,
             'required_final_by_option':required,'best_required_final':best_required,
             'pass_mark':float(analysis.get('pass_mark') or (profile.pass_mark if profile else 50)),
@@ -11308,7 +11448,7 @@ def _compute_official_result(user_id, course, target=50.0, assumed_other_average
     official_status='INCOMPLETE' if official_grade is None else ('PASS' if pass_ok and decorated['course_letter_rules_passed'] else 'FAIL')
     if official_status=='FAIL':
         decorated['letter_grade']=_fail_letter(user_id)
-    return {'mode':'single_scheme','target':target,'official_grade':official_grade,'official_status':official_status,'pass_rules':rule_results,'earned_course_points':round(earned,2),'completed_weight':round(completed_weight,2),'remaining_weight':round(remaining,2),'current_on_completed':round(current_on_completed,2),'needed_average':None if needed_average is None else round(needed_average,2),'required_final':None if required_final is None else round(required_final,2),'max_with_perfect_final':None if max_with_perfect_final is None else round(max_with_perfect_final,2),'best_possible':round((earned+remaining)/scheme_total*100,2) if scheme_total else 0,'worst_possible':round(earned/scheme_total*100,2) if scheme_total else 0,**decorated}, None
+    return {'mode':'single_scheme','target':target,'final_source':(final_row.name if final_row else ''),'target_label':aim['label'],'target_saved':aim['saved'],'target_letter':aim['letter'],'official_grade':official_grade,'official_status':official_status,'pass_rules':rule_results,'earned_course_points':round(earned,2),'completed_weight':round(completed_weight,2),'remaining_weight':round(remaining,2),'current_on_completed':round(current_on_completed,2),'needed_average':None if needed_average is None else round(needed_average,2),'required_final':None if required_final is None else round(required_final,2),'max_with_perfect_final':None if max_with_perfect_final is None else round(max_with_perfect_final,2),'best_possible':round((earned+remaining)/scheme_total*100,2) if scheme_total else 0,'worst_possible':round(earned/scheme_total*100,2) if scheme_total else 0,**decorated}, None
 
 
 @app.route("/api/course/<course_code>/grade-outcomes", methods=["POST"])
@@ -11316,8 +11456,13 @@ def _compute_official_result(user_id, course, target=50.0, assumed_other_average
 def grade_outcomes(course_code):
     course=_normalize_course_code(course_code)
     data=request.get_json(silent=True) or {}
-    try: target=max(0.0,min(100.0,float(data.get('target',50))))
-    except (TypeError,ValueError): return jsonify({'error':'Enter a valid target percentage.'}),400
+    # Absent means "whatever this course is aimed at", not 50 -- the panel asks
+    # this on load, before the student has typed anything into the target box.
+    raw=data.get('target')
+    if raw is None or raw=='': target=None
+    else:
+        try: target=max(0.0,min(100.0,float(raw)))
+        except (TypeError,ValueError): return jsonify({'error':'Enter a valid target percentage.'}),400
     try: assumed=max(0.0,min(100.0,float(data.get('assumed_other_average',100))))
     except (TypeError,ValueError): assumed=100.0
     result,error=_compute_official_result(current_user.id,course,target=target,assumed_other_average=assumed)
@@ -11327,6 +11472,65 @@ def grade_outcomes(course_code):
         if confirmation_required: payload['confirmation_required']=True
         return jsonify(payload),status
     return jsonify(result)
+
+
+@app.route("/api/course/<course_code>/target", methods=["GET", "POST", "DELETE"])
+@login_required
+def course_target(course_code):
+    """Read, set or clear the mark a course is aimed at.
+
+    A letter is resolved against the student's OWN saved scale, never a
+    hardcoded table -- `_target_from_question`'s rule, and the reason
+    `GRADING_SCALE_PRESETS` reuses `DEFAULT_GRADING_SCALE` rather than
+    restating it. A university whose A starts at 80 must not have its students
+    aimed at someone else's 85.
+
+    The PERCENTAGE is what gets stored. Keeping only the letter would let a
+    later edit to the scale move every target the student had set, without
+    them touching one.
+    """
+    course = _normalize_course_code(course_code)
+    if not course or course == "OTHER":
+        return jsonify({"error": "Pick a course first."}), 400
+
+    row = CourseTarget.query.filter_by(user_id=current_user.id, course_full=course).first()
+
+    if request.method == "DELETE":
+        if row:
+            db.session.delete(row)
+            db.session.commit()
+        return jsonify({"ok": True, **_course_target(current_user.id, course)})
+
+    if request.method == "GET":
+        return jsonify(_course_target(current_user.id, course))
+
+    data = request.get_json(silent=True) or {}
+    letter = str(data.get("letter") or "").strip()
+    value = None
+    if letter:
+        scale = _get_user_grading_scale(current_user.id)
+        band = next((b for b in (scale.get("scale") or [])
+                     if str(b.get("letter") or "").strip().upper() == letter.upper()), None)
+        if not band:
+            return jsonify({"error": f"{letter} is not a grade on your saved scale."}), 400
+        value = float(band["minimum"])
+        letter = str(band.get("letter") or "").strip()
+    else:
+        try:
+            value = float(data.get("target"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Enter a target percentage, or pick a letter grade."}), 400
+        if not (0 <= value <= 100):
+            return jsonify({"error": "A target has to be between 0 and 100."}), 400
+
+    if row is None:
+        row = CourseTarget(id=uuid4().hex, user_id=current_user.id, course_full=course)
+        db.session.add(row)
+    row.target = value
+    row.letter = letter[:4]
+    row.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({"ok": True, **_course_target(current_user.id, course)})
 
 
 # Words that mean "the mark I am aiming for" rather than "a mark I already
@@ -11464,8 +11668,12 @@ def ask_course_ai(course_code):
     # a B+. The model must never do the arithmetic, so the target is read out
     # of the question here and handed to the engine that already owns it.
     asked = _target_from_question(current_user.id, question, analysis)
+    # None, not 50: a question that names no mark is answered against whatever
+    # the course is aimed at. "What do I need?" from a student holding a B+ was
+    # being answered with the numbers for a bare pass, which is the right
+    # answer to a question they did not ask.
     official_result,official_error=_compute_official_result(
-        current_user.id, course, target=asked['target'] if asked else 50.0)
+        current_user.id, course, target=asked['target'] if asked else None)
     official_summary=official_result if not official_error else None
 
     excerpt=_outline_relevant_excerpt(outline_text) if outline_text else ''
@@ -11559,8 +11767,15 @@ def ask_course_ai(course_code):
         # page. A misread target is the one failure here that would look
         # completely authoritative, so it is never invisible -- the same reason
         # /api/study-plan/ask returns `understood`.
-        'asked_about':asked['label'] if asked else '',
-        'asked_basis':asked['basis'] if asked else '',
+        # With no mark named in the sentence, the answer was still built
+        # against a target -- the course's saved one -- and saying nothing
+        # there reads as "a pass", which it may not be.
+        'asked_about':asked['label'] if asked
+            else ((official_summary or {}).get('target_label') or ''
+                  if (official_summary or {}).get('target_saved') else ''),
+        'asked_basis':asked['basis'] if asked
+            else ('the target you set for this course'
+                  if (official_summary or {}).get('target_saved') else ''),
         # The numbers the answer was built from, so the student can check the
         # sentence against the arithmetic rather than taking prose on trust.
         'numbers':{
@@ -14747,11 +14962,164 @@ def _import_grades(user, course, origin, rows):
         else:
             counts["unchanged"] += 1
     db.session.commit()
-    counts.update(_apply_synced_grades(user.id, course, origin))
+    counts.update(_apply_synced_grades(user.id, course, origin, announce_marks=True))
     return counts
 
 
-def _apply_synced_grades(user_id, course, origin="brightspace", release=False):
+def _grade_standing_snapshot(user_id, course):
+    """What a student's position in a course is right now, or None.
+
+    Only the handful of figures a posted mark can change, taken from
+    `_compute_official_result` and never recomputed here -- the rule the
+    dashboard card, the planner and Ask already follow. An event that
+    described a grade using its own arithmetic would be the "97.09% beside a
+    panel saying 100%" bug, arriving in a notification.
+
+    Returns None rather than raising. An outline shape this has never met must
+    not be able to fail a sync: the marks landing is the job, and the sentence
+    about them is decoration next to it.
+    """
+    try:
+        result, error = _compute_official_result(user_id, course)
+    except Exception:
+        app.logger.exception("grade snapshot failed for %s", course)
+        return None
+    if error or not result:
+        return None
+    failing = {str(r.get("message") or "") for r in (result.get("pass_rules") or [])
+               if r.get("passed") is False}
+    return {
+        "official": result.get("official_grade"),
+        "standing": result.get("current_on_completed"),
+        "letter": result.get("letter_grade") or "",
+        "status": result.get("official_status") or "",
+        "required_final": result.get("required_final"),
+        "needed_average": result.get("needed_average"),
+        "ceiling": result.get("max_with_perfect_final"),
+        "final_name": result.get("final_source") or "the final",
+        "target": result.get("target"),
+        "target_label": result.get("target_label") or "",
+        "target_saved": bool(result.get("target_saved")),
+        "failing": failing,
+    }
+
+
+def _mark_consequence(before, after):
+    """The sentence that says what a posted mark actually changed.
+
+    This is the whole point of announcing a mark at all. "Lab 9: 19/20" is
+    something the student can already read in Brightspace; what Nexora knows
+    and Brightspace does not is that it moved what they need on the final, or
+    that it has just broken a pass rule.
+
+    Three rules, and each one is a bug this file has already paid for:
+
+    - **A target the student never set is not a goal.** With no saved target
+      the figures are measured against a bare pass, so the sentence says
+      "to pass" and never implies they asked for it. The
+      `grading_scale_configured` distinction: Nexora guessing must be
+      distinguishable from a saved answer.
+    - **An unreachable target is said plainly, not as a number over 100.**
+      "You need 158.33% on the final exam" was reported as the page being
+      broken, and it was the right answer to the wrong question.
+    - **A rule that cannot be evaluated has not been broken.**
+      `_evaluate_pass_rules` is tri-state and only False fails a course, so
+      only a rule that newly reads False is worth waking someone for.
+    """
+    if not after:
+        return ""
+    parts = []
+    stand = after.get("standing")
+    if after.get("official") is not None:
+        parts.append("The course finishes at %.1f%%%s." % (
+            after["official"],
+            " (%s)" % after["letter"] if after["letter"] else ""))
+    elif stand is not None:
+        parts.append("You are at %.1f%% on the work marked so far." % stand)
+
+    aim = after.get("target_label") or "a pass"
+    goal = ("to reach %s" % aim) if after.get("target_saved") else "to pass"
+
+    ceiling, target = after.get("ceiling"), after.get("target")
+    rf, na = after.get("required_final"), after.get("needed_average")
+    if (ceiling is not None and target is not None
+            and ceiling + 0.05 < float(target)):
+        parts.append("%s is now out of reach: even full marks on what is left "
+                     "finishes at %.0f%%." % (aim[0].upper() + aim[1:], ceiling))
+    elif rf is not None and rf <= 0:
+        # Already done enough. "You now need 0% on the final" is arithmetically
+        # right and reads as the page being broken -- the same complaint that
+        # "you need 158.33%" earned at the other end of the same scale.
+        parts.append("%s is already secured whatever happens on %s." % (
+            aim[0].upper() + aim[1:] if after.get("target_saved") else "A pass",
+            after.get("final_name") or "the final"))
+    elif rf is not None:
+        was = (before or {}).get("required_final")
+        moved = ""
+        if was is not None and abs(float(was) - float(rf)) >= 0.5:
+            moved = ", down from %.0f%%" % was if float(rf) < float(was) \
+                else ", up from %.0f%%" % was
+        parts.append("You now need %.0f%% on %s %s%s." % (
+            max(0.0, rf), after.get("final_name") or "the final", goal, moved))
+    elif na is not None and na > 0:
+        parts.append("You now need %.0f%% on everything left %s." % (na, goal))
+
+    # A rule that has JUST started failing outranks every figure above it:
+    # a number is a position, and this is the course.
+    broke = (after.get("failing") or set()) - ((before or {}).get("failing") or set())
+    if broke:
+        parts.append("This now fails a requirement: %s" % sorted(broke)[0])
+    return " ".join(parts)
+
+
+def _announce_posted_marks(user_id, course, changes, before, after):
+    """One `AcademicUpdate` per mark that really changed, and never a second.
+
+    Keyed on the mark's VALUE, not just its identity. `announce()` exists
+    because an item announced once per sync wrote 2,581,147 rows and 96% of
+    the database; keying on identity alone would fix that and would also
+    silence a regrade, which is real news. `grade:<course>:<component>:<score>`
+    says nothing new on a re-sync and says it once when a mark is corrected,
+    so the table grows with distinct marks rather than with sync count --
+    the `source_hash` rule.
+
+    The consequence sentence is computed ONCE for the course and shared by
+    every event in the batch. That is not the "two rows per lecture" bug: each
+    row here is a different assessment, and a student reading "Lab 9 arrived"
+    wants their position on the row they are reading.
+    """
+    if not changes:
+        return 0
+    uids = [c["uid"] for c in changes]
+    seen = set()
+    for start in range(0, len(uids), 300):
+        seen.update(row[0] for row in db.session.query(AcademicUpdate.related_uid)
+                    .filter(AcademicUpdate.user_id == user_id,
+                            AcademicUpdate.related_uid.in_(uids[start:start + 300])).all())
+    consequence = _mark_consequence(before, after)
+    written = 0
+    for change in changes:
+        if change["uid"] in seen:
+            continue
+        seen.add(change["uid"])
+        mark = "%g/%g" % (change["score"], change["max_score"])
+        if change["max_score"]:
+            mark += " (%.0f%%)" % (change["score"] / change["max_score"] * 100)
+        db.session.add(AcademicUpdate(
+            id=uuid4().hex, user_id=user_id, course_full=course,
+            update_type="grade_posted",
+            title="New mark: %s" % change["label"][:180],
+            detail=(" ".join([mark + ".", consequence]).strip())[:2000],
+            related_uid=change["uid"],
+        ))
+        written += 1
+    if written:
+        db.session.commit()
+    return written
+
+
+def _apply_synced_grades(user_id, course, origin="brightspace", release=False,
+                         announce_marks=False):
     """Write the mapped marks onto the student's sheet, and nothing else.
 
     The ownership rule, which is the whole point of the phase: a mark the
@@ -14797,9 +15165,16 @@ def _apply_synced_grades(user_id, course, origin="brightspace", release=False):
             continue
         groups.setdefault(_grade_key(row.mapped_to), []).append(row)
 
+    # The BEFORE picture, taken only where a mark could actually land. Two
+    # queries per course per sync is nothing beside the 1,200 content items a
+    # full sync already walks, but a course with nothing mapped should still
+    # cost zero.
+    before = _grade_standing_snapshot(user_id, course) if (announce_marks and groups) else None
+
     applied = 0
     conflicts = 0
     written = set()
+    changes = []
     for key, group in groups.items():
         comp = by_name.get(key)
         if not comp:
@@ -14853,8 +15228,22 @@ def _apply_synced_grades(user_id, course, origin="brightspace", release=False):
         # The weight is NEVER taken from the LMS. The outline is the source of
         # truth for what a component is worth; see _grade_weight_disagreements
         # for the only thing a synced weight is used for.
+        was = (entry.score, entry.max_score)
         entry.score = round(earned, 4)
         entry.max_score = round(out_of, 4)
+        if was != (entry.score, entry.max_score):
+            # The label is the item's own name where one item feeds the
+            # component, and the component's where several do: "Lab 9" is what
+            # the student recognises, "Labs" is the only honest name for an
+            # aggregate of twelve.
+            label = (str(counted[0].name or comp["name"]) if len(counted) == 1
+                     else str(comp["name"]))
+            changes.append({
+                "uid": ("grade:%s:%s:%s/%s" % (course, key[:80], entry.score,
+                                               entry.max_score))[:255],
+                "label": label or str(comp["name"]),
+                "score": float(entry.score), "max_score": float(entry.max_score),
+            })
         entry.source = origin
         entry.lms_uid = uids[:255]
         if posted:
@@ -14880,10 +15269,19 @@ def _apply_synced_grades(user_id, course, origin="brightspace", release=False):
             entry.updated_at = datetime.utcnow()
 
     db.session.commit()
+    # AFTER the commit on purpose: the snapshot re-reads GradeEntry, and a
+    # figure computed from uncommitted rows would be describing a state that
+    # may yet roll back.
+    announced = 0
+    if announce_marks and changes:
+        announced = _announce_posted_marks(
+            user_id, course, changes, before,
+            _grade_standing_snapshot(user_id, course))
     unmapped = sum(1 for r in rows
                    if r.map_source == "none" and not _grade_is_display_only(r)
                    and r.points is not None)
-    return {"applied": applied, "conflicts": conflicts, "unmapped": unmapped}
+    return {"applied": applied, "conflicts": conflicts, "unmapped": unmapped,
+            "announced": announced}
 
 
 def _grade_weights_are_consistent(rows):

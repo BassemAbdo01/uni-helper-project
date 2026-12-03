@@ -254,9 +254,30 @@ sections below do not say:
    It needs the extension released: **3.5.5**, and the store is still on
    3.5.1. Nothing arrives until that ships.
 
-   Phase C: one event per posted mark that explains what it changed ("you now
-   need 58% on the final to keep your B"), a saved target per course, and the
-   at-risk courses pulling study hours.
+   **Phase C is done.** `CourseTarget` saves what a course is aimed at;
+   `_compute_official_result(target=None)` resolves it, so the dashboard
+   card, the planner and Ask all measure against it instead of against a bare
+   pass. A posted mark writes one `AcademicUpdate` saying what it changed, and
+   `_target_pressure` pulls study hours toward a target that is going to be
+   missed. The live reasoning is in CLAUDE.md. Three things worth recording:
+
+   - **the default target was the whole bug.** `_compute_official_result` had
+     taken a target since it was written and defaulted to 50, so every screen
+     but one box answered "what do I need to PASS". Measured on a real course:
+     17.17% needed on the final to pass, 87.17% to reach the 85 the student
+     wanted.
+   - **identity-only dedupe silences a regrade.** Keying the event on the
+     mark's VALUE bounds the table by distinct marks and still announces a
+     correction. Confirmed by weakening the key and watching the two regrade
+     tests fail -- a test that passes either way pins nothing.
+   - **a target nobody set must not pull hours.** The fallback is a bare pass,
+     so treating it as a goal would have reshaped every plan the day this
+     shipped.
+
+   What is NOT built: the roadmap also wanted these events "structured for
+   later push notifications". They are ordinary `AcademicUpdate` rows, which
+   is what every consumer already reads -- a delivery channel is the reminder
+   dispatcher's problem and is still blocked on SMTP.
 4. **Job system** — heartbeat, 3-attempt cap, idempotency, startup requeue, env flag off
 5. **Ask Nexora ordering** + study blocks and timetable on the Calendar
 6. **Export + archive** — transient storage, expiring link is the policy

@@ -224,6 +224,39 @@ def ask(client, question):
     return client.post("/api/course/TEST1000/ask", json={"question": question})
 
 
+def test_a_question_naming_no_mark_is_answered_against_the_saved_target(
+        confirmed_course, client):
+    """"What do I need?" from a student aiming at 80 was answered with the
+    numbers for a bare pass -- the right answer to a question they had not
+    asked. The target now reaches the arithmetic, and the page SAYS so: a
+    student has to be able to tell which mark they were answered for, the same
+    reason a mark read out of the sentence is echoed back."""
+    client.post("/api/course/TEST1000/target", json={"target": 80})
+    data = ask(client, "what do I need on the rest of this course").get_json()
+    assert data["numbers"]["target"] == 80
+    assert data["asked_about"] == "80%"
+    assert data["asked_basis"] == "the target you set for this course"
+
+
+def test_a_mark_named_in_the_question_still_beats_the_saved_target(
+        confirmed_course, client):
+    """A target is what the course is aimed at; a question is a question. "What
+    would I need for a 70" must be answered for 70 even by a student aiming at
+    80, or the box cannot be used to ask anything."""
+    client.post("/api/course/TEST1000/target", json={"target": 80})
+    data = ask(client, "what do I need to get 70").get_json()
+    assert data["numbers"]["target"] == 70
+    assert data["asked_about"] == "70%"
+
+
+def test_with_no_target_set_nothing_is_claimed_about_one(confirmed_course, client):
+    """`_course_target` falls back to a bare pass, and saying "answered for
+    50%" would present Nexora's own guess as the student's goal."""
+    data = ask(client, "what do I need on the rest of this course").get_json()
+    assert data["asked_about"] == ""
+    assert data["asked_basis"] == ""
+
+
 def test_asking_for_a_higher_grade_computes_for_that_grade(confirmed_course, client):
     """The whole point. The model may not do arithmetic, so if the target never
     reaches `_compute_official_result` the student is handed the numbers for a

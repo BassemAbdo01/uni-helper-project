@@ -2436,6 +2436,101 @@ the top, and the term is the group heading rather than a suffix on every row.
 Two screens grouping courses by different rules is the same class of bug as two
 screens disagreeing about a grade. Keep one definition.
 
+## The mark a course is aimed at
+
+`CourseTarget`, `_course_target`, and `_compute_official_result(target=None)`.
+That function has always taken a target and computed `needed_average` and
+`required_final` from it -- and it **defaulted to 50**, so every screen except
+the one box on the grade calculator answered "what do I need to PASS". A
+student holding a B+ was getting the right answer to a question they had not
+asked. Measured on a real seeded course: 17.17% needed on the final to pass,
+87.17% to reach the 85 the student actually wants. One of those is advice.
+
+`target=None` now means "whatever this course is aimed at", resolved **inside
+the function** rather than at the four call sites, so the dashboard card, the
+planner and Ask all honour it and cannot drift apart -- the `_term_meta` and
+`_student_course_colours` rule. A caller with a target of its own (the
+calculator's box, a question naming a mark) still passes it and is unaffected.
+
+**Its own table, not a column on `CourseOutlineProfile`.** The profile is
+Nexora's reading of the outline and is rewritten whenever the outline is
+re-analysed; this is the student's own decision and has to outlive that. Same
+reasoning as `CourseColour`, and `create_all()` handles a new table, so it
+needs no `ensure_schema_columns` entry -- verified by building an old-shaped
+database and importing `app` against it, not by reading the rule.
+
+**The percentage is stored; the letter is only how it was CHOSEN.** A letter
+is resolved once, against the student's OWN scale -- a university whose A
+starts at 80 must not have its students aimed at someone else's 85. Storing
+the letter alone would re-resolve it later, so editing the scale would move
+every target the student had set without them touching one.
+
+Three things it must never do, and each has a test:
+
+- **A target cannot move PASS/FAIL.** `official_status` is decided by the pass
+  rules and the official grade; the target only feeds what is still needed.
+  Aiming at an A must never restate a passed course as failed -- that is the
+  worst thing this app can do to someone, and it would arrive through a box
+  someone typed a number into.
+- **A target nobody set is not a goal.** `_course_target` falls back to a bare
+  pass, and `saved` is what separates that from an answer. Nothing may quote
+  the fallback back as "your target" (`asked_about` stays empty) or spend
+  study hours on it. The `grading_scale_configured` distinction.
+- **An unreachable target is said plainly.** "You need 158.33% on the final
+  exam" was reported as the page being broken.
+
+### One event per posted mark, and what it changed
+
+`_announce_posted_marks` / `_mark_consequence`, fired from
+`_apply_synced_grades` and only on the sync path. "Lab 9: 19/20" is something
+the student can already read in Brightspace; what it did to the final they
+have still to sit is the part only Nexora knows.
+
+**Keyed on the mark's VALUE, not its identity.** `AcademicUpdate` reached
+2,581,147 rows and 96% of the database by writing one per item per sync, and a
+grade book is re-read on every sync, so identity alone would have been the
+same failure one table over -- but identity alone also **silences a regrade**,
+which is real news. `grade:<course>:<component>:<score>/<max>` says nothing on
+a re-sync and says it once when a mark is corrected, so the table grows with
+distinct marks rather than with sync count. The `source_hash` rule. Both
+halves were confirmed by weakening the key to identity-only and watching the
+two regrade tests fail while the dedupe test still passed; a test that passes
+either way pins nothing.
+
+The consequence sentence is computed ONCE per course and shared by every event
+in the batch. That is **not** the "two rows per lecture" bug: each row there
+was the same item announced twice, and each row here is a different
+assessment.
+
+- **Only the sync path announces.** `announce_marks` defaults to False, so
+  mapping an item by hand is silent -- the student is looking straight at it.
+  The `/api/sync/auto` split between asking and doing.
+- **A conflict is not a posting.** A typed mark is left exactly as it was, so
+  nothing changed and there is nothing to report. An event saying a mark
+  arrived, beside a sheet still showing the student's own, would be the app
+  disagreeing with itself.
+- **The snapshot is taken after the commit**, because it re-reads
+  `GradeEntry`, and a figure computed from uncommitted rows describes a state
+  that may yet roll back. It is also wrapped: an outline shape this has never
+  met must not fail a sync, because the marks landing is the job and the
+  sentence about them is decoration beside it.
+
+### What may pull a study hour
+
+`_target_pressure`. `_at_risk_courses` answers "is this course failing", which
+is the floor; this answers "is it going to miss what the student said they
+wanted", which is what a plan is for -- a student holding a B+ and aiming at
+an A- is not at risk and is still the course that needs the evening. A failing
+rule still owns the note, because missing an A- is a disappointment and
+failing is the course.
+
+Three gates, none optional: only a target the student SET (or every course
+with a confirmed outline would start pulling hours the moment this shipped,
+reshaping a plan nobody asked to reshape), only while it is still REACHABLE
+(revision cannot buy an arithmetically settled target, and a course that is
+also failing is caught by `_at_risk_courses` anyway), and only on a gap worth
+acting on.
+
 ## Marks arriving from Brightspace, without overwriting the student's
 
 `SyncedGrade`, `_import_grades`, `_apply_synced_grades`, and the panel on the

@@ -194,6 +194,10 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
    uses the class, which is why both mechanisms have to keep working. */
 #courseState{display:block;margin-top:16px}
 #courseState[hidden]{display:none}
+/* Toggled with el.hidden, so it carries NO class that sets display --
+   `meta` would have, and .meta{display:none} beats the attribute. */
+#targetState{display:block;margin-top:12px;margin-bottom:0}
+#targetState[hidden]{display:none}
 
 /* ---- course mode ---- */
 #coursePick{width:100%;background:var(--surface-2);border:1px solid var(--line-2);color:var(--fg);
@@ -357,7 +361,9 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
               <input type="number" id="targetGrade" value="85" min="0" max="100"
                      aria-label="Target final grade, percent">
             </div>
+            <button class="btn quiet" id="saveTarget" type="button">Make this my target</button>
           </div>
+          <p class="note" id="targetState" hidden></p>
           <p class="answer" id="needAnswer"></p>
         </div>
       </div>
@@ -460,6 +466,12 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
   // percentage, and making students retype 100 five times is its own bug.
   const DEFAULT_OUT_OF = 100;
   let components = [];
+  /* Declared up here with the rest of the page state, NOT beside the
+     functions that use it ~800 lines below. loadCourse() calls
+     paintTarget() and a `let` read from above its own declaration is the
+     temporal dead zone that has already cost this project a swallowed
+     exception and a sentence that never appeared. */
+  let savedTarget = null;
   // The last official result the server gave for this course, or null. The
   // standing panel below defers to it: a letter worked out from the number
   // alone said D- under an official F, on the same page, for the same
@@ -656,6 +668,8 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     if (!course) {
       $('intakeTitle').textContent = 'Add the course outline';
       $('syncPanel').hidden = true;
+      savedTarget = null;
+      paintTarget();
       render();
       applyStage();
       return;
@@ -687,6 +701,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     }
     applyStage();
     refreshOfficial();
+    loadTarget();
     /* Deliberately NOT awaited, and deliberately not inside applyStage():
        the panel is about where marks came from, which is a different question
        from whether there is a scheme to show, and it must not hold up the
@@ -1263,6 +1278,84 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     if (opening) { answerNeed(); $('targetGrade').focus(); }
   };
   $('targetGrade').oninput = () => answerNeed();
+
+  /* ---- the target this course is aimed at ----
+     The box above is a hypothetical the student can type into freely. Saving
+     it makes it the course's target, which is a different thing: from then on
+     the dashboard card, the study planner and Ask all measure what is still
+     needed against it instead of against a bare pass. So the saving is an
+     explicit press and never a side effect of typing -- the same reason the
+     grading-scale preset FILLS the editor rather than saving it. */
+  function paintTarget() {
+    const note = $('targetState');
+    const btn = $('saveTarget');
+    if (!course) { note.hidden = true; btn.hidden = true; return; }
+    btn.hidden = false;
+    if (!savedTarget || !savedTarget.saved) {
+      note.hidden = true;
+      btn.textContent = 'Make this my target';
+      return;
+    }
+    note.hidden = false;
+    note.textContent = '';
+    note.append(`You are aiming for ${savedTarget.label} in ${course}. `
+      + 'The dashboard, the study plan and Ask all measure what you still need against it. ');
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'btn quiet';
+    clear.textContent = 'Clear it';
+    clear.onclick = () => writeTarget('DELETE');
+    note.append(clear);
+    btn.textContent = 'Change my target to this';
+  }
+
+  async function writeTarget(method, body) {
+    const btn = $('saveTarget');
+    btn.disabled = true;
+    try {
+      const data = await readResponse(await fetch(
+        `/api/course/${encodeURIComponent(course)}/target`,
+        method === 'DELETE' ? { method }
+          : { method, headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body) }));
+      savedTarget = data;
+      paintTarget();
+      /* The saved target changes what the official panel says is still
+         needed, so it has to be re-read. Showing the old figures beside a new
+         target is one screen disagreeing with itself. */
+      refreshOfficial();
+      answerNeed();
+    } catch (err) {
+      showAlert(err.message, 'bad');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $('saveTarget').onclick = () => {
+    const value = Number($('targetGrade').value);
+    if (!(value >= 0 && value <= 100)) {
+      showAlert('Enter a target between 0 and 100 first.', 'bad');
+      return;
+    }
+    writeTarget('POST', { target: value });
+  };
+
+  async function loadTarget() {
+    savedTarget = null;
+    if (!course) { paintTarget(); return; }
+    try {
+      savedTarget = await readResponse(await fetch(
+        `/api/course/${encodeURIComponent(course)}/target`));
+      /* Prefill the box with the real target, so the hypothetical starts from
+         what the student actually wants rather than from a hardcoded 85. */
+      if (savedTarget && savedTarget.saved) {
+        $('targetGrade').value = String(savedTarget.target);
+      }
+    } catch (err) { savedTarget = null; }
+    paintTarget();
+    answerNeed();
+  }
 
   /* ---- ask about this outline ----
      The boxes above answer the questions we thought of. This answers the rest,
