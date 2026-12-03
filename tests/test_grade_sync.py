@@ -57,12 +57,18 @@ def definition(gid, name, *, category=0, weight=None, max_points=10.0,
     }
 
 
-def value(gid, points, out_of=10.0, *, displayed="", modified="2026-11-02T18:30:00.000Z"):
+def value(gid, points, out_of=10.0, *, displayed=None, modified="2026-11-02T18:30:00.000Z"):
+    # `displayed=None` means "whatever the LMS would show", which is the mark
+    # written out. An explicit `displayed=""` is the OTHER shape, and the one
+    # that matters: a row the LMS created with the grade item and has never
+    # marked. See `_grade_is_released`.
+    if displayed is None:
+        displayed = f"{points} / {out_of}" if points is not None else ""
     return {
         "GradeObjectIdentifier": gid,
         "PointsNumerator": points,
         "PointsDenominator": out_of,
-        "DisplayedGrade": displayed or (f"{points} / {out_of}" if points is not None else ""),
+        "DisplayedGrade": displayed,
         "Comments": {"Text": "", "Html": ""},
         # Empty on all 482 values measured, in every course. The importer has
         # to fall back to LastModified, and this pins that it does.
@@ -383,10 +389,18 @@ def test_a_synced_mark_lands_on_the_sheet_with_its_provenance(client):
     assert row.weight == 30
 
 
-def test_several_items_mapped_to_one_component_are_summed_as_points(client):
-    """Points over points, which is what a category of equally-priced labs
-    means -- not the mean of twelve percentages, which differs the moment one
-    lab is out of 15."""
+def test_several_items_mapped_to_one_component_average_their_percentages(client):
+    """Equally-weighted instances average PERCENTAGES, not points.
+
+    This test used to assert the opposite, and the opposite is wrong: summing
+    points makes a lab out of 15 count half again as much as a lab out of 10,
+    when the category says all three are worth the same. 80%, 80% and 50% is
+    70%; points over points reports 71.43 and would drift further the more
+    unevenly the instances happen to be priced.
+
+    Points over points survives only INSIDE one assessment, where it is the
+    only meaning there is -- see the parts-and-total test below.
+    """
     signup(client)
     add_component("Labs", 6)
     defs = [definition(2800 + i, f"Lab {i + 1}", category=60, weight=8.333)
@@ -394,7 +408,10 @@ def test_several_items_mapped_to_one_component_are_summed_as_points(client):
     vals = [value(2800, 8.0, 10.0), value(2801, 12.0, 15.0), value(2802, 5.0, 10.0)]
     post_grades(client, defs, vals, [category(60, "Labs", 6)])
     row = entry("Labs")
-    assert (row.score, row.max_score) == (25.0, 35.0)
+    # An average has no "out of" of its own, so it is stored out of 100 --
+    # never out of the component's WEIGHT, which is what put "0 / 55" on a
+    # final worth 55%.
+    assert (round(row.score, 2), row.max_score) == (70.0, 100.0)
 
 
 def test_an_unmarked_item_is_not_a_zero(client):
@@ -406,7 +423,55 @@ def test_an_unmarked_item_is_not_a_zero(client):
                 [value(2900, 8.0, 10.0), value(2901, None, 10.0)],
                 [category(60, "Labs", 6)])
     row = entry("Labs")
-    assert (row.score, row.max_score) == (8.0, 10.0), "an unmarked lab was counted"
+    assert (row.score, row.max_score) == (80.0, 100.0), "an unmarked lab was counted"
+
+
+def test_a_zero_with_no_grade_released_is_not_a_mark(client):
+    """The defect behind every wrong figure in the report that prompted this.
+
+    An unwritten assessment is published as `0 / max`, so a final nobody has
+    sat arrives looking exactly like a final somebody failed. What separates
+    them is the DISPLAYED grade: the LMS writes one when it has marked
+    something. A real zero therefore still counts -- which is the half that
+    matters, because leaving a missed assignment out overstates a grade.
+    """
+    signup(client)
+    add_component("Labs", 6)
+    defs = [definition(2950, "Lab 1", category=60, weight=50),
+            definition(2951, "Lab 2", category=60, weight=50)]
+    post_grades(client, defs,
+                [value(2950, 10.0, 10.0), value(2951, 0.0, 10.0, displayed="")],
+                [category(60, "Labs", 6)])
+    assert (entry("Labs").score, entry("Labs").max_score) == (100.0, 100.0), \
+        "a placeholder zero was counted as a mark"
+
+    post_grades(client, defs,
+                [value(2950, 10.0, 10.0), value(2951, 0.0, 10.0, displayed="0 / 10")],
+                [category(60, "Labs", 6)])
+    assert (entry("Labs").score, entry("Labs").max_score) == (50.0, 100.0), \
+        "a zero the instructor released was not counted"
+
+
+def test_parts_of_one_assessment_do_not_get_added_to_their_own_total(client):
+    """A midterm published as two parts AND a total is one mark, not three.
+
+    Adding all three gave 174/180 for a student whose midterm was 87/90 -- the
+    same marks counted twice, which is right by accident until a part has not
+    been marked while the total has. The signal is arithmetic: one item's
+    maximum equals the sum of the others'.
+    """
+    signup(client)
+    add_component("Midterm", 20)
+    defs = [definition(3100, "Midterm part A", category=70, weight=0, max_points=60.0),
+            definition(3101, "Midterm part B", category=70, weight=0, max_points=30.0),
+            definition(3102, "Midterm total", category=70, weight=None, max_points=90.0)]
+    post_grades(client, defs,
+                [value(3100, 57.0, 60.0), value(3101, 30.0, 30.0),
+                 value(3102, 87.0, 90.0)],
+                [category(70, "Midterm", 20)])
+    row = entry("Midterm")
+    assert (row.score, row.max_score) == (87.0, 90.0), \
+        "the parts were added to the total that already contains them"
 
 
 def test_a_drop_lowest_rule_waits_until_every_instance_is_marked(client):
@@ -420,12 +485,15 @@ def test_a_drop_lowest_rule_waits_until_every_instance_is_marked(client):
             for i in range(3)]
     part = [value(3000, 10.0, 10.0), value(3001, 2.0, 10.0), value(3002, None, 10.0)]
     post_grades(client, defs, part, [category(60, "Labs", 6, drop=1)])
-    assert (entry("Labs").score, entry("Labs").max_score) == (12.0, 20.0), \
+    # (100 + 20) / 2. Dropping the lower of the two that have happened would
+    # report 100 for a student whose average is 60.
+    assert (entry("Labs").score, entry("Labs").max_score) == (60.0, 100.0), \
         "the drop fired while a lab was still unmarked"
 
     whole = [value(3000, 10.0, 10.0), value(3001, 2.0, 10.0), value(3002, 9.0, 10.0)]
     post_grades(client, defs, whole, [category(60, "Labs", 6, drop=1)])
-    assert (entry("Labs").score, entry("Labs").max_score) == (19.0, 20.0), \
+    # All three in, so the 20 comes off: (100 + 90) / 2.
+    assert (entry("Labs").score, entry("Labs").max_score) == (95.0, 100.0), \
         "the lowest lab was not dropped once they were all in"
 
 

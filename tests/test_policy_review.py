@@ -104,8 +104,15 @@ def test_the_student_is_not_asked_to_set_an_environment_variable(client, monkeyp
     assert "GEMINI_REASONING_MODEL" not in io_read("templates/course_workspace.html")
 
     # and the notice the student does get has to be something they can act on
+    #
+    # Anchored on the NAME of the condition, not on how the line is written.
+    # It was pinned to the literal `if models_used and not any("pro"` and
+    # broke the day that expression was lifted into `small_model_used` so the
+    # confidence cap could read it -- a reformatting, with nothing changed
+    # about what the student is told. A test that fails on whitespace is a
+    # test nobody trusts the next time it goes red.
     source = io_read("app.py")
-    start = source.index('if models_used and not any("pro"')
+    start = source.index("small_model_used = ")
     window = source[start:start + 1400]
     assert "GEMINI_REASONING_MODEL" in window, "the operator detail should still be logged"
     assert "app.logger.warning" in window, "it belongs in the log"

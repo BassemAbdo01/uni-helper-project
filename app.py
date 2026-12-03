@@ -270,6 +270,20 @@ PRICE_LABEL = os.environ.get("PRICE_LABEL", "").strip()
 BILLING_ENABLED = os.environ.get("BILLING_ENABLED", "0").strip().lower() in (
     "1", "true", "yes", "on")
 
+# A ROLLBACK SWITCH, not a feature. There is no staging environment and no CI,
+# so the grade engine's rewrite ships with a way to put the old arithmetic
+# back without a deploy: set GRADE_RULES=legacy on Render.
+#
+# Everything it restores is a measured defect -- an unwritten final counted as
+# a real zero (42.75% reported to a student on 91.7%), parts added to their own
+# total, points summed where percentages belong, a drop applied before the
+# instances were in, a Pre-Lab Quiz answering a lab requirement, and a missing
+# threshold read as zero and reported SATISFIED. So `legacy` is never the right
+# answer for long. It exists so that a surprise on live data costs an
+# environment variable rather than a revert, and `scripts/shadow_grades.py`
+# reports what the two disagree about BEFORE anyone has to choose.
+GRADE_RULES_LEGACY = os.environ.get("GRADE_RULES", "").strip().lower() == "legacy"
+
 # The public outline reader: the one endpoint strangers can spend money on.
 # One Gemini call each, roughly a cent, so the ceiling is what keeps the bill
 # predictable. Raise it when there is revenue behind it.
@@ -8389,6 +8403,51 @@ def _assessment_stem(name):
     return " ".join(w for w in words if w)
 
 
+def _stems_match(left, right):
+    """Whether two assessment names name the same assessment.
+
+    The test is a PREFIX on a token boundary, in either direction, never plain
+    containment. A gradebook names an instance after its group -- "Assignment
+    3: Gate-level implementation" belongs to "Assignments" -- and an outline
+    often names a group more fully than the gradebook does, so both directions
+    are legitimate.
+
+    **A word in FRONT changes the assessment**, and that is what containment
+    cannot see. "lab" sits inside "pre lab quiz", so a substring test answered
+    a lab component with a Pre-Lab Quiz mark: a student with no lab marks at
+    all was shown "Labs 16/16, 100%" and told the course's lab requirement was
+    already satisfied. Same family as a bare "final" matching "Final Lab
+    Exam", and the same fix as `_stem_owns` -- match on token boundaries, not
+    on characters.
+    """
+    a = tuple(x for x in str(left or "").split() if x)
+    b = tuple(x for x in str(right or "").split() if x)
+    if not a or not b:
+        return False
+    for longer, shorter in ((a, b), (b, a)):
+        if len(longer) >= len(shorter) and all(
+                _same_token(x, y) for x, y in zip(longer, shorter)):
+            return True
+    return False
+
+
+def _same_token(left, right):
+    """One word of an assessment name, allowing for how it was singularised.
+
+    `_assessment_stem` strips a trailing "es", which turns "quizzes" into
+    "quizz" while "quiz" stays "quiz" -- so a component called "Pre-lab
+    quizzes" stopped recognising its own "Pre-lab quiz 1". Tolerating a
+    doubled final consonant fixes that class without widening the match: the
+    extra character has to REPEAT the last one, so "lab" still does not reach
+    "label".
+    """
+    if left == right:
+        return True
+    longer, shorter = (left, right) if len(left) > len(right) else (right, left)
+    return (len(longer) - len(shorter) == 1 and longer[:-1] == shorter
+            and longer[-1] == shorter[-1])
+
+
 def _match_assessment(title, table):
     """Find the entry in `table` that this piece of work belongs to."""
     if not table:
@@ -8398,9 +8457,16 @@ def _match_assessment(title, table):
     stem = _assessment_stem(title)
     if not stem:
         return None
-    for name, value in table.items():
+    # Longest name first: where both "Midterm" and "Midterm Total" could claim
+    # an item the more specific one is the better answer, and leaving it to
+    # whichever order the dict happens to have is the `_newest_offering_per_
+    # code` bug one screen over.
+    for name, value in sorted(table.items(), key=lambda kv: -len(str(kv[0]))):
         other = _assessment_stem(name)
-        if other and (other == stem or other in stem or stem in other):
+        if GRADE_RULES_LEGACY:
+            if other and (other == stem or other in stem or stem in other):
+                return value
+        elif _stems_match(stem, other):
             return value
     return None
 
@@ -11107,13 +11173,279 @@ def _evaluate_option(option,row_map,final_override=None,analysis=None):
                 'name': source if not comp.get('source_group') else (comp.get('name') or 'Tests'),
                 'percent':round(pct,2),'weight':weight,'points':round(contribution,2)
             })
-    return {'option_name':option.get('option_name') or 'Grading option','grade':round(points,2),'eligible':eligible,'complete':not missing,'missing':missing,'details':details,'final_source':option_final,
+    # `grade` is points out of the whole scheme, which is only the student's
+    # grade once the scheme is finished. While it is open that number reads
+    # catastrophically low -- 36 for a student on 90 with one mark in -- so
+    # `standing` is the figure to SHOW: how they are doing on the work that
+    # has been marked. Bonus weight adds points and is never a denominator.
+    scheme_weight=0.0; counted_weight=0.0
+    for comp in option.get('components') or []:
+        if not isinstance(comp,dict): continue
+        name=_component_source_name(comp) or str(comp.get('name') or '')
+        if _is_bonus_label(name): continue
+        scheme_weight+=float(comp.get('weight') or 0)
+    for detail in details:
+        if not _is_bonus_label(detail.get('name') or ''):
+            counted_weight+=float(detail.get('weight') or 0)
+    standing=round(points/counted_weight*100,2) if counted_weight>0 else None
+    outstanding=max(0.0,scheme_weight-counted_weight)
+    low=round(points/scheme_weight*100,2) if scheme_weight>0 else None
+    high=round((points+outstanding)/scheme_weight*100,2) if scheme_weight>0 else None
+    return {'option_name':option.get('option_name') or 'Grading option','grade':round(points,2),
+            'standing':standing,'low':low,'high':high,
+            'scheme_weight':round(scheme_weight,2),'counted_weight':round(counted_weight,2),
+            'eligible':eligible,'complete':not missing,'missing':missing,'details':details,'final_source':option_final,
             # Computed, shown, and never allowed to be the official result.
             'scenario':scenario,'scenario_note':missed_note if scenario else '',
             'conditional':conditional}
 
 
-def _evaluate_pass_rules(analysis,row_map,course_grade,final_override=None):
+def _typed_record(row):
+    """The aggregation record for a mark nobody synced.
+
+    A mark the student typed is final the moment it is typed -- there is no
+    second instance still to come -- so `low` and `high` are the figure
+    itself. An empty row is the open case: the component can still finish
+    anywhere, and nothing may be concluded from it.
+    """
+    percent=_row_percent(row)
+    if percent is None:
+        return {"percent":None,"low":0.0,"high":100.0,"based_on":0,"of":1,
+                "dropped":0,"pending":True,"points":None,"max_points":None,
+                "total_name":"","unsure":[],"counted_uids":[],"method":"typed"}
+    return {"percent":percent,"low":percent,"high":percent,"based_on":1,"of":1,
+            "dropped":0,"pending":False,
+            "points":None if row.score is None else float(row.score),
+            "max_points":None if row.max_score is None else float(row.max_score),
+            "total_name":"","unsure":[],"counted_uids":[],"method":"typed"}
+
+
+def _synced_item_groups(user_id,course):
+    """{component key: the gradebook items feeding it}, by the mapping rules.
+
+    The same filters `_apply_synced_grades` applies, because the breakdown a
+    student reads and the figure stored on their sheet have to be the same
+    arithmetic over the same items. Two readings of one payload is how every
+    deadline once landed under OTHER.
+    """
+    groups={}
+    for row in SyncedGrade.query.filter_by(user_id=user_id,course_full=course).all():
+        if not row.mapped_to or row.map_source=="skip": continue
+        if _grade_is_display_only(row): continue
+        if row.excluded and row.map_source!="student": continue
+        groups.setdefault(_grade_key(row.mapped_to),[]).append(row)
+    return groups
+
+
+def _component_records(user_id,course,row_map):
+    """{component key: aggregation record} for every component on the sheet.
+
+    Derived at read time rather than stored, so a correction to the rules
+    reaches every student on their next page load instead of waiting for a
+    sync -- the `content_href` reasoning. A component the LMS does not feed
+    falls back to the typed mark, which is the only thing there is to say
+    about it.
+    """
+    groups=_synced_item_groups(user_id,course)
+    out={}
+    for key,row in row_map.items():
+        group=groups.get(key)
+        if group and str(getattr(row,"source","") or "") in _LMS_OWNED_SOURCES:
+            out[key]=_aggregate_component(
+                [_item_record(r) for r in group],
+                drop=max((int(r.drop_lowest or 0) for r in group),default=0))
+            out[key]["items"]=[{"name":r.name,"points":r.points,
+                                "max_points":r.max_points,"displayed":r.displayed,
+                                "counted":str(r.item_uid) in set(out[key]["counted_uids"]),
+                                "released":_grade_is_released(r)} for r in group]
+        else:
+            out[key]=_typed_record(row)
+            out[key]["items"]=[]
+    return out
+
+
+def _how_this_was_calculated(record):
+    """One sentence saying where a component's figure came from.
+
+    A figure with no account of itself cannot be checked, and a student who
+    cannot check it has to take it on trust -- which is the whole problem this
+    file exists to stop. It says what was counted, what was dropped and why,
+    and what is still outstanding.
+    """
+    if record.get("pending"):
+        if record.get("of"):
+            return "Nothing marked yet, out of %d." % record["of"]
+        return "Nothing marked yet."
+    bits=[]
+    if record.get("total_name"):
+        bits.append("Read from %s, the total; its parts are not added again."
+                    % record["total_name"])
+    elif record.get("method")=="average":
+        bits.append("The average of %d mark%s, as percentages."
+                    % (record["based_on"],"" if record["based_on"]==1 else "s"))
+    elif record.get("points") is not None and record.get("max_points"):
+        bits.append("One mark: %g out of %g."
+                    % (float(record["points"]),float(record["max_points"])))
+    else:
+        bits.append("The mark on this component.")
+    outstanding=int(record.get("of") or 0)-int(record.get("based_on") or 0)-int(record.get("dropped") or 0)
+    if record.get("dropped"):
+        bits.append("%d dropped as the lowest." % record["dropped"])
+    if outstanding>0:
+        bits.append("%d still to be marked." % outstanding)
+    if record.get("unsure"):
+        bits.append("Not counted, because the mark has not been released: %s."
+                    % ", ".join(record["unsure"]))
+    return " ".join(bits)
+
+
+def _component_breakdown(rows,records):
+    """The per-component rows a student is shown, in scheme order."""
+    out=[]
+    for row in rows:
+        record=records.get(_grade_key(row.name)) or _typed_record(row)
+        percent=record.get("percent")
+        out.append({
+            "name":row.name,"weight":float(row.weight or 0),
+            "category":row.category or "","bonus":_is_bonus_row(row),
+            "percent":None if percent is None else round(percent,2),
+            "pending":bool(record.get("pending")),
+            "based_on":int(record.get("based_on") or 0),
+            "of":int(record.get("of") or 0),
+            "dropped":int(record.get("dropped") or 0),
+            "low":round(float(record.get("low") or 0),2),
+            "high":round(float(record.get("high") if record.get("high") is not None else 100),2),
+            "points":record.get("points"),"max_points":record.get("max_points"),
+            "method":record.get("method") or "","total_name":record.get("total_name") or "",
+            "unsure":list(record.get("unsure") or []),
+            "items":list(record.get("items") or []),
+            "how":_how_this_was_calculated(record),
+        })
+    return out
+
+
+def _uncovered_gradebook_items(user_id,course):
+    """Gradebook items the scheme does not account for.
+
+    Counting one invents a scheme the outline does not state; dropping one
+    loses a mark the student earned. Nexora does neither: it says so, and the
+    student places it. The one thing it must not do is stay silent, which is
+    what "Labs 16/16" was -- a quiz answering a lab component because nobody
+    was told the quiz had nowhere to go.
+
+    An item the student has already DECLINED is not listed again: they were
+    asked, and `_STUDENT_DECIDED_MAP` is what makes an answer stick.
+    """
+    out=[]
+    for row in SyncedGrade.query.filter_by(user_id=user_id,course_full=course).all():
+        if row.map_source in _STUDENT_DECIDED_MAP: continue
+        if row.mapped_to: continue
+        if _grade_is_display_only(row): continue
+        percent=None
+        if _grade_is_released(row) and (_lms_float(row.max_points) or 0)>0:
+            percent=round(float(row.points)/float(row.max_points)*100,2)
+        out.append({"name":row.name,"item_uid":row.item_uid,"percent":percent,
+                    "points":row.points,"max_points":row.max_points,
+                    "displayed":row.displayed,"category_name":row.category_name})
+    return sorted(out,key=lambda x:str(x["name"]).lower())
+
+
+_RULE_MINIMUM_KEYS=("minimum_percent","minimum","required","required_percent",
+                    "threshold","minimum_grade")
+
+
+def _rule_minimum(rule):
+    """The threshold a rule states, or None where it states none readably.
+
+    **A threshold Nexora cannot read is not a threshold of zero.** `or 0` on a
+    missing minimum made every such rule unfailable AND reported it as
+    SATISFIED -- a claim about a requirement nobody had read. The keys the
+    model has been seen to use are all accepted, and anything else leaves the
+    rule unanswerable and visible, which is the only safe pair of answers.
+    """
+    for key in _RULE_MINIMUM_KEYS:
+        if rule.get(key) is None: continue
+        try: return float(rule[key])
+        except (TypeError,ValueError): continue
+    return 0.0 if GRADE_RULES_LEGACY else None
+
+
+def _rule_verdict(low,high,required):
+    """Tri-state, and only ever from arithmetic that has settled.
+
+    True where the requirement cannot fail whatever happens to the marks still
+    outstanding, False where it can no longer be met, and None the rest of the
+    time -- which is most of a term.
+
+    Answering from the marks that happen to be in is a claim about the future.
+    A student with three of twelve labs at 100% has not satisfied a 50% lab
+    requirement; they are on course to. Telling them it is satisfied is the
+    reason they stop working on it, and it is the same mistake as reporting a
+    rule FAILED because nobody has sat the exam yet -- `_evaluate_pass_rules`
+    was written for that direction and this is the other one.
+    """
+    if required is None: return None
+    if GRADE_RULES_LEGACY:
+        # The marks that happen to be in, scored as if the term had ended.
+        # See GRADE_RULES_LEGACY.
+        if low is None: return None
+        return float(low)>=float(required)
+    if low is not None and float(low)>=float(required)-1e-9: return True
+    if high is not None and float(high)<float(required)-1e-9: return False
+    return None
+
+
+def _record_bounds(records,row_map,name,override=None):
+    """(low, high) for the component a rule names, by that name only."""
+    if override is not None:
+        value=max(0.0,min(100.0,float(override)))
+        return value,value
+    key=_grade_key(name)
+    record=(records or {}).get(key)
+    if record is None:
+        row=_find_grade_row(row_map,name)
+        if row is None: return None,None
+        record=_typed_record(row)
+    if GRADE_RULES_LEGACY and record.get("pending"):
+        # Legacy had no bounds at all: an unmarked component left the rule
+        # unanswered rather than treating it as a possible zero.
+        return None,None
+    return record.get("low"),record.get("high")
+
+
+def _weighted_bounds(records,row_map,rows,override=None,final_name=''):
+    """(current, low, high) for a set of component rows, weighted.
+
+    Weight is what a group of components means: a 70-weight final beside a
+    30-weight midterm is not an even average, and treating it as one answers a
+    combined requirement with the wrong number. A row carrying no weight gets
+    an even share, because a group of unweighted rows is all there is to go on.
+    """
+    current_weighted=0.0; current_weight=0.0; low_total=0.0; high_total=0.0; total=0.0
+    open_member=False
+    for row in rows or []:
+        weight=max(0.0,float(getattr(row,'weight',0) or 0)) or 1.0
+        name=getattr(row,'name','')
+        use=override if (override is not None and final_name
+                         and _names_same_component(name,final_name)) else None
+        percent=_row_percent(row,use)
+        low,high=_record_bounds(records,row_map,name,use)
+        if low is None or high is None: open_member=True
+        total+=weight
+        low_total+=(0.0 if low is None else float(low))*weight
+        high_total+=(100.0 if high is None else float(high))*weight
+        if percent is not None:
+            current_weighted+=percent*weight; current_weight+=weight
+    if total<=0:
+        return None,None,None
+    current=(current_weighted/current_weight) if current_weight>0 else None
+    if GRADE_RULES_LEGACY and open_member:
+        return current,None,None
+    return current,low_total/total,high_total/total
+
+
+def _evaluate_pass_rules(analysis,row_map,course_grade,final_override=None,
+                         records=None,course_bounds=None):
     """Score every mandatory rule as passed, failed, or not yet answerable.
 
     `ok` is deliberately tri-state. Scoring "cannot be evaluated" as False --
@@ -11147,47 +11479,73 @@ def _evaluate_pass_rules(analysis,row_map,course_grade,final_override=None):
             results.append({'message':rule.get('message') or typ,'passed':None,'state':'pending',
                             'actual':None,'required':rule.get('minimum_percent'),'note':unmatched})
             continue
+        required=_rule_minimum(rule)
+        low=high=None
         if typ=='component_minimum':
             name=rule.get('component'); row=_find_grade_row(row_map,name)
-            actual=_row_percent(row, final_override if (scheme_final and _names_same_component(name,scheme_final)) else None)
-            required=float(rule.get('minimum_percent') or 0)
-            if actual is not None: ok=actual>=required
-            elif row is None and not _in_scheme(name): note=unmatched
+            override=final_override if (scheme_final and _names_same_component(name,scheme_final)) else None
+            actual=_row_percent(row,override)
+            low,high=_record_bounds(records,row_map,name,override)
+            if row is None and not _in_scheme(name): note=unmatched; low=high=None
         elif typ=='any_component_minimum':
-            vals=[_row_percent(_find_grade_row(row_map,n)) for n in rule.get('components') or []]
+            names=[n for n in (rule.get('components') or []) if str(n).strip()]
+            vals=[_row_percent(_find_grade_row(row_map,n)) for n in names]
             vals=[v for v in vals if v is not None]; actual=max(vals) if vals else None
-            required=float(rule.get('minimum_percent') or 0)
-            if actual is not None: ok=actual>=required
+            bounds=[_record_bounds(records,row_map,n) for n in names]
+            lows=[b[0] for b in bounds if b[0] is not None]
+            highs=[b[1] for b in bounds if b[1] is not None]
+            # "At least one of these" is met as soon as the BEST of them
+            # cannot fall short, and lost only when the best of them cannot
+            # reach it.
+            low=max(lows) if lows else None
+            high=max(highs) if highs else None
         elif typ=='raw_minimum':
             row=_find_grade_row(row_map,rule.get('component')); actual=None if not row or row.score is None else float(row.score)
-            required=float(rule.get('minimum_raw') or 0)
-            if actual is not None: ok=actual>=required
+            required=_rule_minimum(rule) if rule.get('minimum_raw') is None else float(rule.get('minimum_raw'))
+            # Raw points, not a percentage, so the percentage bounds do not
+            # apply: an unmarked row says nothing either way.
+            if actual is not None: low=high=actual
         elif typ in {'category_minimum','non_category_minimum'}:
             category=str(rule.get('category') or '').lower()
-            values=[]; weighted=0.0; total_weight=0.0
+            stem=_assessment_stem(category)
+            picked=[]
             for row in row_map.values():
                 row_category=str(getattr(row,'category','') or '').lower()
-                matches=(row_category==category or (category=='lab' and 'lab' in str(getattr(row,'name','')).lower()))
+                # The name is matched on token boundaries, never containment:
+                # "Pre-Lab Quiz" is not a lab, and answering a lab requirement
+                # with it is the bug `_stems_match` exists for.
+                matches=(row_category==category
+                         or bool(stem and _stems_match(_assessment_stem(getattr(row,'name','')),stem)))
                 if typ=='non_category_minimum': matches=not matches
-                pct=_row_percent(row)
-                if matches and pct is not None:
-                    w=max(0.0,float(getattr(row,'weight',0) or 0))
-                    if w>0: weighted+=pct*w; total_weight+=w
-                    else: values.append(pct)
-            actual=(weighted/total_weight) if total_weight>0 else (sum(values)/len(values) if values else None)
-            required=float(rule.get('minimum_percent') or 0)
-            if actual is not None: ok=actual>=required
+                if matches: picked.append(row)
+            actual,low,high=_weighted_bounds(records,row_map,picked)
         elif typ in {'aggregate_minimum','derived_component_minimum','group_minimum'}:
-            actual,group_state=_group_state(analysis,row_map,rule.get('components') or rule.get('includes') or [],final_override)
-            required=float(rule.get('minimum_percent') or rule.get('minimum') or 0)
-            if group_state=='ok' and actual is not None: ok=actual>=required
-            elif group_state=='unbound': note=unmatched
+            members=rule.get('components') or rule.get('includes') or []
+            actual,group_state=_group_state(analysis,row_map,members,final_override)
+            if group_state=='unbound':
+                note=unmatched
+            else:
+                expanded=_expand_group_members(analysis,members)
+                picked=[r for r in (_find_grade_row(row_map,n) for n in expanded) if r is not None]
+                _mid,low,high=_weighted_bounds(records,row_map,picked,final_override,
+                                              scheme_final if final_override is not None else '')
         elif typ=='overall_minimum':
             actual=None if course_grade is None else float(course_grade)
-            required=float(rule.get('minimum_percent') or 0)
-            if actual is not None: ok=actual>=required
+            if actual is not None:
+                low=high=actual
+            elif course_bounds and not GRADE_RULES_LEGACY:
+                # The course is still open, and the overall minimum can still
+                # be answered where the arithmetic has settled it: a student
+                # who cannot reach 50 with full marks on everything left has
+                # failed that requirement, and one who already holds it cannot
+                # lose it.
+                low,high=course_bounds
         else:
             continue
+        ok=_rule_verdict(low,high,required)
+        if required is None and not note:
+            note=('The outline states a minimum here and Nexora could not read '
+                  'the number, so it is not being checked.')
         if ok is False: failed=True
         results.append({'message':rule.get('message') or typ,'passed':ok,
                         'state':'pass' if ok is True else 'fail' if ok is False else 'pending',
@@ -11300,8 +11658,17 @@ def _is_bonus_row(row):
     grade rows. Keeping one definition matters: if the two ever disagree, an
     outline flagged as totalling 100% would be marked out of 103.
     """
+    return _is_bonus_label(row.name, row.category)
+
+
+def _is_bonus_label(name, category=''):
+    """The one definition, so a weight cannot be bonus on one screen and not
+    on another. `_check_total` uses it on analysis components, `_is_bonus_row`
+    on saved grade rows, and `_evaluate_option` on a scheme's own component
+    list -- if they ever disagree, an outline flagged as totalling 100% gets
+    marked out of 103."""
     return bool(re.search(r'bonus|extra\s*credit',
-                          f"{row.name or ''} {row.category or ''}", re.I))
+                          f"{name or ''} {category or ''}", re.I))
 
 
 DEFAULT_TARGET_GRADE = 50.0
@@ -11366,6 +11733,14 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     if profile and analysis.get('confirmed') is False:
         return None, ('Confirm the detected grading policy before calculating official outcomes.',409,True)
     row_map=_grade_row_map(rows)
+    # The breakdown and the pass rules are answered from the SAME record per
+    # component -- what the figure rests on, and where the component can still
+    # finish. Two readings of one gradebook is how a lab requirement came to
+    # be answered with a quiz mark.
+    records=_component_records(user_id,course,row_map)
+    breakdown=_component_breakdown(rows,records)
+    uncovered=_uncovered_gradebook_items(user_id,course)
+    extra={'component_rows':breakdown,'uncovered_items':uncovered}
     options=analysis.get('grading_options') or []
     if options:
         evaluated=[_evaluate_option(opt,row_map,analysis=analysis) for opt in options]
@@ -11395,9 +11770,16 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
         complete=[x for x in evaluated if x['complete'] and x['eligible']]
         best=max(complete,key=lambda x:x['grade']) if complete else None
         official_grade=best['grade'] if best else None
+        # Where the course can still finish, over the options open to the
+        # student, because the official grade is the best of them.
+        open_options=[x for x in evaluated if x.get('eligible')] or evaluated
+        lows=[x['low'] for x in open_options if x.get('low') is not None]
+        highs=[x['high'] for x in open_options if x.get('high') is not None]
+        course_bounds=((max(lows) if lows else None),(max(highs) if highs else None)) if (lows or highs) else None
         # None, not 0: with nothing entered yet the overall minimum is unanswered,
         # and passing 0 made it read as a failed requirement on a blank calculator.
-        pass_ok,rule_results=_evaluate_pass_rules(analysis,row_map,official_grade)
+        pass_ok,rule_results=_evaluate_pass_rules(analysis,row_map,official_grade,
+                                                  records=records,course_bounds=course_bounds)
         official_status='INCOMPLETE' if official_grade is None else ('PASS' if pass_ok else 'FAIL')
         # Solve required final for every option by binary search, respecting all pass rules.
         required=[]
@@ -11416,7 +11798,8 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
                 nonfinal_missing=[m for m in ev['missing']
                                   if not (option_final and m.startswith(f'{option_final} '))]
                 if nonfinal_missing: continue
-                pass_rules,_=_evaluate_pass_rules(analysis,row_map,ev['grade'],final_override=fs)
+                pass_rules,_=_evaluate_pass_rules(analysis,row_map,ev['grade'],final_override=fs,
+                                                  records=records)
                 if ev['grade']>=target and pass_rules:
                     found=fs; break
             required.append({'option_name':opt.get('option_name'),'required_final':found,'eligible_now':_evaluate_option(opt,row_map,final_override=100,analysis=analysis)['eligible']})
@@ -11433,7 +11816,7 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
             'required_final_by_option':required,'best_required_final':best_required,
             'pass_mark':float(analysis.get('pass_mark') or (profile.pass_mark if profile else 50)),
             'final_minimum':analysis.get('final_minimum', profile.final_minimum if profile else None),
-            **decorated,
+            **extra,**decorated,
         }, None
     # Single fixed scheme.
     # The denominator is the BASE scheme -- every weighted row except a bonus.
@@ -11472,7 +11855,10 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     needed_average=None if remaining<=0 else (normalized_target-earned)/remaining*100
     current_on_completed=earned/base_completed*100 if base_completed else 0
     official_grade=earned/scheme_total*100 if remaining<=0 and scheme_total else None
-    pass_ok,rule_results=_evaluate_pass_rules(analysis,row_map,official_grade)
+    course_bounds=((earned/scheme_total*100,(earned+remaining)/scheme_total*100)
+                   if scheme_total else None)
+    pass_ok,rule_results=_evaluate_pass_rules(analysis,row_map,official_grade,
+                                              records=records,course_bounds=course_bounds)
     required_final=None; max_with_perfect_final=None
     if final_row and final_row.weight>0:
         other_unfinished=max(0.0, scheme_total - nonfinal_completed_weight - float(final_row.weight))
@@ -11491,7 +11877,14 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     official_status='INCOMPLETE' if official_grade is None else ('PASS' if pass_ok and decorated['course_letter_rules_passed'] else 'FAIL')
     if official_status=='FAIL':
         decorated['letter_grade']=_fail_letter(user_id)
-    return {'mode':'single_scheme','target':target,'final_source':(final_row.name if final_row else ''),'target_label':aim['label'],'target_saved':aim['saved'],'target_letter':aim['letter'],'official_grade':official_grade,'official_status':official_status,'pass_rules':rule_results,'earned_course_points':round(earned,2),'completed_weight':round(completed_weight,2),'remaining_weight':round(remaining,2),'current_on_completed':round(current_on_completed,2),'needed_average':None if needed_average is None else round(needed_average,2),'required_final':None if required_final is None else round(required_final,2),'max_with_perfect_final':None if max_with_perfect_final is None else round(max_with_perfect_final,2),'best_possible':round((earned+remaining)/scheme_total*100,2) if scheme_total else 0,'worst_possible':round(earned/scheme_total*100,2) if scheme_total else 0,**decorated}, None
+    return {'mode':'single_scheme','target':target,'final_source':(final_row.name if final_row else ''),'target_label':aim['label'],'target_saved':aim['saved'],'target_letter':aim['letter'],'official_grade':official_grade,'official_status':official_status,'pass_rules':rule_results,'earned_course_points':round(earned,2),
+            # `base_completed`, not `completed_weight`: a bonus adds points and
+            # is never a denominator, and the number PRINTED as the denominator
+            # has to be the one `current_on_completed` was actually divided by.
+            # Reporting 105 beside a figure computed over 100 is the app
+            # disagreeing with itself in the space of one card.
+            'completed_weight':round(completed_weight if GRADE_RULES_LEGACY else base_completed,2),
+            'completed_weight_with_bonus':round(completed_weight,2),'remaining_weight':round(remaining,2),'current_on_completed':round(current_on_completed,2),'needed_average':None if needed_average is None else round(needed_average,2),'required_final':None if required_final is None else round(required_final,2),'max_with_perfect_final':None if max_with_perfect_final is None else round(max_with_perfect_final,2),'best_possible':round((earned+remaining)/scheme_total*100,2) if scheme_total else 0,'worst_possible':round(earned/scheme_total*100,2) if scheme_total else 0,**extra,**decorated}, None
 
 
 @app.route("/api/course/<course_code>/grade-outcomes", methods=["POST"])
@@ -12216,7 +12609,9 @@ def _high_accuracy_outline_analysis(course, outline_text, scale_profile, schema)
     # The model chain falls back to flash tiers when a Pro model is not
     # available on this key. That silently lowers reasoning quality on the one
     # task where it matters most, so say so rather than hiding it.
-    if models_used and not any("pro" in str(m).lower() for m in models_used):
+    small_model_used = bool(models_used) and not any(
+        "pro" in str(m).lower() for m in models_used)
+    if small_model_used:
         # The operator half of this -- which model, which variable to set -- goes
         # to the log and /admin/health. A student cannot act on an environment
         # variable, and "needs your review" is a list of facts about their own
@@ -12254,13 +12649,34 @@ def _high_accuracy_outline_analysis(course, outline_text, scale_profile, schema)
     # "1.0%" instead of "96%". Detect the fraction case and rescale it.
     if 0 < score <= 1:
         score = score * 100
-    # A refused scheme is not a confident reading, whatever the auditor scored.
+    # ONE STATEMENT ABOUT TRUST. "Confidence 100% (high)" was printed directly
+    # above "this outline was read by a smaller model than usual, so the
+    # weights below are worth checking more carefully" -- two claims about the
+    # same reading, contradicting each other, and the loud one was the wrong
+    # one. Confidence is capped by the caveats rather than computed beside
+    # them, so the badge can never out-rank the warning next to it.
+    caveats = []
     if uncorroborated:
-        score = min(score, 40)
+        # A refused scheme is not a confident reading, whatever the auditor
+        # scored: nothing in the outline corroborated a single weight.
+        caveats.append(("no stated weight could be corroborated", 40))
+    if deterministic:
+        # 89, not lower: a deterministic issue is a real discrepancy worth
+        # reading, and it already read "medium" before this. Dropping it to
+        # "low" would make the loudest badge the commonest one, which is how a
+        # warning stops being read.
+        caveats.append(("Nexora's own checks found something to review", 89))
+    if small_model_used:
+        caveats.append(("a smaller model than usual read it", 85))
+    for _reason, cap in caveats:
+        score = min(score, cap)
     final["confidence_score"] = max(0, min(100, score))
     final["confidence"] = (
-        "high" if score >= 90 and not deterministic else "medium" if score >= 70 else "low"
+        "high" if score >= 90 and not caveats else "medium" if score >= 70 else "low"
     )
+    # So a page can say WHY the figure is what it is instead of printing a
+    # number with nothing behind it.
+    final["confidence_caveats"] = [reason for reason, _cap in caveats]
     final["verification"] = {
         "passes": 3,
         "auditor_approved": bool(audit.get("approved")) if isinstance(audit, dict) else False,
@@ -14939,6 +15355,50 @@ def _grade_is_display_only(row):
     return not (_lms_float(getattr(row, "max_points", None)) or 0) > 0
 
 
+def _grade_is_released(row):
+    """Whether this item has a mark on it, as opposed to a placeholder.
+
+    **An unwritten assessment is published as `0 / max`.** Brightspace creates
+    the value row with the grade item, so a final nobody has sat reads `0 / 25`
+    and a midterm in three weeks reads `0 / 60`. Read as marks they are
+    catastrophic: a student perfect on everything written so far was shown
+    **42.75%** against a real 91.7%, and told they needed -0.45% on the final.
+
+    What separates the two is the DISPLAYED grade. The LMS writes one when it
+    has graded something, so a real zero arrives as `0 / 35` and a placeholder
+    arrives with nothing to display. That is the only signal in the payload
+    that distinguishes them, and it is the same on both courses this was
+    measured against.
+
+    A zero with nothing displayed is therefore PENDING, not a mark -- and
+    because Nexora is guessing at that point rather than reading, the item is
+    also listed for the student to confirm (`_grade_needs_confirming`). A
+    non-zero mark is always a mark, whatever the LMS chose to display.
+    """
+    points = _lms_float(getattr(row, "points", None))
+    if points is None:
+        return False
+    if GRADE_RULES_LEGACY:
+        return True
+    if abs(points) > 0.0001:
+        return True
+    return bool(str(getattr(row, "displayed", "") or "").strip())
+
+
+def _grade_needs_confirming(row):
+    """A zero Nexora has decided not to count, and is not certain about.
+
+    It is read as pending above, which is the safe direction -- a placeholder
+    counted as a mark destroys a grade, while a real zero left out overstates
+    one and is visible on the sheet the student is reading. Either way they are
+    entitled to be told which Nexora chose, because only they know whether
+    they handed it in.
+    """
+    points = _lms_float(getattr(row, "points", None))
+    return (points is not None and abs(points) <= 0.0001
+            and not str(getattr(row, "displayed", "") or "").strip())
+
+
 def _import_grades(user, course, origin, rows):
     """Upsert what the LMS said, re-map what has not been settled, then apply.
 
@@ -15161,6 +15621,200 @@ def _announce_posted_marks(user_id, course, changes, before, after):
     return written
 
 
+def _item_record(row):
+    """One gradebook item, reduced to what the arithmetic needs."""
+    return {"uid": str(getattr(row, "item_uid", "") or ""),
+            "name": str(getattr(row, "name", "") or ""),
+            "points": _lms_float(getattr(row, "points", None)),
+            "max_points": _lms_float(getattr(row, "max_points", None)) or 0.0,
+            "released": _grade_is_released(row),
+            "unsure": _grade_needs_confirming(row),
+            # The LMS's OWN weight for the item, raw, and read for exactly one
+            # thing: telling a part of an assessment (which the gradebook does
+            # not price, because its total carries the weight) from an instance
+            # of a group (which it does). It must never reach the average --
+            # the outline says "Quizzes 20%" and not how the quizzes divide it.
+            "weight": _lms_float(getattr(row, "lms_weight", None)),
+            "drop": int(getattr(row, "drop_lowest", 0) or 0)}
+
+
+def _split_total_from_parts(items):
+    """(the total, its parts) where one item is the total of the others.
+
+    An assessment is often published in pieces AND as a total: a midterm as
+    `Mid_MCQ 57/60`, `Mid_Last_Question 30/30` and `Midterm_Total 87/90`.
+    Adding all three gave 174/180 -- the same marks counted twice, which is
+    exactly the right answer by accident and the wrong one the moment a part
+    has not been marked yet while the total has.
+
+    The signal is arithmetic, never a name: nothing here depends on the word
+    "total", which no two universities spell the same way. Three conditions,
+    and all three are needed, because the cost of being wrong is that real
+    assessments stop being counted:
+
+    1. **One item's maximum equals the sum of the others'**, with at least two
+       others. One item worth as much as one other says nothing.
+    2. **No part carries a weight of its own.** A part of an assessment is not
+       priced by the gradebook; an instance of a group is. This is what keeps
+       three quizzes out of 10, 20 and 30 -- where 10 + 20 = 30 is a
+       coincidence -- from losing two of them.
+    3. **The arithmetic is corroborated**: either every item is marked and the
+       parts' marks sum to the total's, which is proof, or the total is marked
+       while a part is not, which is the shape that cannot be anything else.
+
+    The component's breakdown still SAYS which item it treated as the total,
+    because a guess nobody is told about is what makes a wrong number a trust
+    problem rather than a bug.
+    """
+    if GRADE_RULES_LEGACY:
+        return None, items
+    pool = [i for i in items if float(i["max_points"] or 0) > 0]
+    if len(pool) < 3:
+        return None, items
+    for candidate in pool:
+        cap = float(candidate["max_points"])
+        others = [i for i in pool if i is not candidate]
+        if len(others) < 2:
+            continue
+        if abs(sum(float(i["max_points"]) for i in others) - cap) >= 0.01:
+            continue
+        if any(float(i["weight"] or 0) > 0 for i in others):
+            continue
+        marked = [i for i in others if i["released"]]
+        if candidate["released"] and len(marked) < len(others):
+            return candidate, others
+        if candidate["released"] and len(marked) == len(others) and abs(
+                sum(float(i["points"]) for i in marked)
+                - float(candidate["points"])) < 0.01:
+            return candidate, others
+    return None, items
+
+
+def _aggregate_component(items, drop=0):
+    """Several gradebook items -> one component's figure, and its honesty.
+
+    The record it returns is what both the sheet and "How this was calculated"
+    are built from, and what every pass rule is answered against:
+
+        percent      the figure to show, or None when nothing is marked
+        low / high   where the component can still FINISH -- 0 and 100 for
+                     everything outstanding. A requirement is answered only
+                     where these two agree about it.
+        based_on/of  how many instances the figure rests on, out of how many
+        dropped      how many the drop rule removed
+        pending      no figure at all
+        points/max   what to store, for a single item only; an average has no
+                     natural "out of" and must never borrow the weight for one
+        total_name   the item treated as the total, where one was found
+        unsure       names of zeroes Nexora chose not to count
+
+    Two rules decide the figure, and which one applies is read off the
+    gradebook rather than assumed:
+
+    **Parts of one assessment use the total.** See `_split_total_from_parts`.
+
+    **Separate instances average their PERCENTAGES.** Summing points makes a
+    quiz out of 50 count five times a quiz out of 10, which is not what "three
+    quizzes, equally weighted" means: three marks of 80%, 50% and 100% are
+    76.67%, and points-over-points reports 85%.
+
+    Points-over-points survives only inside a single assessment, where it is
+    the only meaning there is.
+    """
+    record = {"percent": None, "low": 0.0, "high": 100.0, "based_on": 0,
+              "of": 0, "dropped": 0, "pending": True, "points": None,
+              "max_points": None, "total_name": "", "unsure": [],
+              "counted_uids": [], "method": ""}
+    pool = [i for i in items if float(i["max_points"] or 0) > 0]
+    if not pool:
+        return record
+    total, _parts = _split_total_from_parts(pool)
+    if total is not None:
+        record["total_name"] = total["name"]
+        pool = [total]
+    record["of"] = len(pool)
+    record["unsure"] = [i["name"] for i in pool if i.get("unsure")]
+    graded = [i for i in pool if i["released"]]
+    record["based_on"] = len(graded)
+    drop = max([drop] + [int(i.get("drop") or 0) for i in pool])
+
+    def _pct(item):
+        return max(0.0, min(100.0, float(item["points"]) / float(item["max_points"]) * 100))
+
+    # The instances are averaged UNWEIGHTED, even where the gradebook prices
+    # them differently -- `_item_record` carries `weight` and nothing here
+    # reads it. These items are mapped into a component the OUTLINE states,
+    # and the outline says "Quizzes 20%" rather than how the quizzes divide
+    # that 20 between themselves. Brightspace's own item weight is its
+    # scheme, not the outline's, and the only thing Nexora uses a derived
+    # weight for is deciding whether to tell the student the two sources
+    # disagree. Letting it shape the figure imports one scheme into the
+    # other, which is the disagreement rather than a reading of it.
+    def _average(values):
+        """The term-end average of a full set of percentages, drop applied.
+
+        A drop rule is only correct once every instance is marked -- dropping
+        the lowest of the three labs that have happened, out of twelve,
+        flatters a grade the student is about to be judged on. Inside the
+        bounds below every instance HAS a value (0 or 100 for the outstanding
+        ones), so the drop is right to apply there: it is what would happen if
+        the term ended that way.
+        """
+        kept = sorted(values)[drop:] if (drop and len(values) > drop) else values
+        return (sum(kept) / len(kept)) if kept else None
+
+    if len(pool) == 1:
+        item = pool[0]
+        record["method"] = "total" if total is not None else "single"
+        if graded:
+            record["percent"] = _pct(item)
+            record["low"] = record["high"] = record["percent"]
+            record["points"] = round(float(item["points"]), 4)
+            record["max_points"] = round(float(item["max_points"]), 4)
+            record["pending"] = False
+            record["counted_uids"] = [item["uid"]]
+        return record
+
+    if GRADE_RULES_LEGACY:
+        # Points over points, the whole group's. See GRADE_RULES_LEGACY.
+        record["method"] = "legacy_points"
+        counted = graded
+        if drop and len(graded) == len(pool) and len(graded) > drop:
+            counted = sorted(graded, key=_pct)[drop:]
+        earned = sum(float(i["points"]) for i in counted)
+        out_of = sum(float(i["max_points"]) for i in counted)
+        if out_of > 0:
+            record["percent"] = max(0.0, min(100.0, earned / out_of * 100))
+            record["low"] = record["high"] = record["percent"]
+            record["points"] = round(earned, 4)
+            record["max_points"] = round(out_of, 4)
+            record["pending"] = False
+            record["based_on"] = len(counted)
+            record["dropped"] = len(graded) - len(counted)
+            record["counted_uids"] = [i["uid"] for i in counted]
+        return record
+
+    record["method"] = "average"
+    marks = [_pct(i) for i in graded]
+    if graded:
+        kept = sorted(marks)[drop:] if (drop and len(marks) == len(pool) and len(marks) > drop) else marks
+        record["dropped"] = len(marks) - len(kept)
+        record["percent"] = sum(kept) / len(kept)
+        record["pending"] = False
+        # Stored as a percentage out of 100, because an average of marks out
+        # of 10, 20 and 50 has no "out of" of its own -- and borrowing the
+        # component's weight for one is how a 55% component came to read
+        # "0 / 55" on the sheet.
+        record["points"] = round(record["percent"], 4)
+        record["max_points"] = 100.0
+        record["counted_uids"] = [i["uid"] for i in graded]
+    outstanding = len(pool) - len(graded)
+    record["low"] = _average(marks + [0.0] * outstanding) or 0.0
+    high = _average(marks + [100.0] * outstanding)
+    record["high"] = 100.0 if high is None else high
+    return record
+
+
 def _apply_synced_grades(user_id, course, origin="brightspace", release=False,
                          announce_marks=False):
     """Write the mapped marks onto the student's sheet, and nothing else.
@@ -15222,8 +15876,12 @@ def _apply_synced_grades(user_id, course, origin="brightspace", release=False,
         comp = by_name.get(key)
         if not comp:
             continue
+        # A zero the LMS publishes with no grade released is a placeholder,
+        # not a mark: see `_grade_is_released`. A component whose every item is
+        # a placeholder has nothing to write, and writing zeroes for it is the
+        # single defect that reported 42.75% to a student on 91.7%.
         marked = [r for r in group
-                  if r.points is not None and (_lms_float(r.max_points) or 0) > 0]
+                  if _grade_is_released(r) and (_lms_float(r.max_points) or 0) > 0]
         if not marked:
             continue
         entry = comp["row"]
@@ -15245,20 +15903,18 @@ def _apply_synced_grades(user_id, course, origin="brightspace", release=False,
                 conflicts += 1
                 continue
 
-        # A drop-lowest rule is only correct once every instance is marked.
-        # Dropping the lowest of the three labs that have happened, out of
-        # twelve, flatters a grade the student is about to be judged on --
-        # and dropping nothing at the end understates it. `NumberOfLowestToDrop`
-        # is real data on 12 of the categories measured, so this is not a
-        # hypothetical.
-        drop = max((int(r.drop_lowest or 0) for r in group), default=0)
-        counted = marked
-        if drop and len(marked) == len(group) and len(marked) > drop:
-            counted = sorted(marked, key=lambda r: float(r.points) / float(r.max_points))[drop:]
-        earned = sum(float(r.points) for r in counted)
-        out_of = sum(float(r.max_points) for r in counted)
-        if out_of <= 0:
+        # `_aggregate_component` is the ONE place that turns several items into
+        # one figure -- which rule applies, what was dropped, and what the
+        # figure rests on. The sheet and the breakdown a student reads must be
+        # the same arithmetic, or this is two screens disagreeing about a grade
+        # with one of them stored in the database.
+        record = _aggregate_component(
+            [_item_record(r) for r in group],
+            drop=max((int(r.drop_lowest or 0) for r in group), default=0))
+        if record["pending"] or record["points"] is None:
             continue
+        counted_set = set(record["counted_uids"])
+        counted = [r for r in group if str(r.item_uid) in counted_set] or marked
         posted = [r.posted_at for r in counted if r.posted_at]
         uids = ",".join(sorted(str(r.item_uid) for r in counted))
 
@@ -15272,8 +15928,8 @@ def _apply_synced_grades(user_id, course, origin="brightspace", release=False,
         # truth for what a component is worth; see _grade_weight_disagreements
         # for the only thing a synced weight is used for.
         was = (entry.score, entry.max_score)
-        entry.score = round(earned, 4)
-        entry.max_score = round(out_of, 4)
+        entry.score = record["points"]
+        entry.max_score = record["max_points"]
         if was != (entry.score, entry.max_score):
             # The label is the item's own name where one item feeds the
             # component, and the component's where several do: "Lab 9" is what

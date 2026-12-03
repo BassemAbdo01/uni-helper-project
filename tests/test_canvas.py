@@ -335,7 +335,11 @@ def test_grades_reach_the_database_and_survive_a_resync(canvas_client, monkeypat
         rows = nexora.GradeEntry.query.filter_by(course_full="SYSC2004").all()
         assert len(rows) == 2, sorted(r.name for r in rows)
         by_name = {r.name: r for r in rows}
-        assert by_name["Assignments"].score == pytest.approx(33)   # 9/10 + 24/30
+        # 9/10 and 24/30 are 90% and 80%: two equally-mapped assignments average
+        # their PERCENTAGES. Summing points reported 33/40 = 82.5, which weights
+        # whichever assignment happened to be marked out of more.
+        assert by_name["Assignments"].score == pytest.approx(85.0)
+        assert by_name["Assignments"].max_score == pytest.approx(100.0)
         assert by_name["Final Exam"].score is None
         # And the raw items are kept, so nothing about what arrived is lost.
         assert nexora.SyncedGrade.query.filter_by(course_full="SYSC2004").count() == 3
@@ -423,8 +427,8 @@ def test_canvas_marks_land_on_the_outlines_own_components(canvas_client, monkeyp
     with nexora.app.app_context():
         by_name = {r.name: r for r in
                    nexora.GradeEntry.query.filter_by(course_full="SYSC2004").all()}
-        assert by_name["Assignments"].score == pytest.approx(33)
-        assert by_name["Assignments"].max_score == pytest.approx(40)
+        assert by_name["Assignments"].score == pytest.approx(85.0)
+        assert by_name["Assignments"].max_score == pytest.approx(100)
         assert by_name["Assignments"].source == "canvas"
         # Unmarked work is not a zero, the same rule as everywhere else.
         assert by_name["Final Exam"].score is None
@@ -580,9 +584,14 @@ def test_renaming_a_canvas_row_does_not_claim_it(canvas_client, monkeypatch):
     seed_confirmed_outline(nexora)
     canvas_sync(canvas_client, monkeypatch)
     row = assignments_row(nexora)
+    # The mark is posted back EXACTLY as it stands, because that is what a
+    # rename or a weight edit does. Writing a literal here pinned whatever the
+    # aggregator happened to store on the day, so a change to how a component
+    # is aggregated read as the claim rule misfiring.
     canvas_client.post("/api/course/SYSC2004/grades",
                        json={"id": row.id, "name": "Assignments", "weight": 22,
-                             "score": "33/40", "max_score": 40})
+                             "score": f"{row.score}/{row.max_score}",
+                             "max_score": row.max_score})
     after = assignments_row(nexora)
     assert after.source == "canvas", "a weight edit is bookkeeping, not a mark"
     assert after.weight == 22
@@ -877,8 +886,8 @@ def test_a_session_import_lands_exactly_like_a_token_import(client):
         # A1 5% and A2 15%, which is the same number by a shorter road.
         grades = {g.name: g for g in nexora.GradeEntry.query.all()}
         assert grades["Assignments"].weight == pytest.approx(20.0)
-        assert grades["Assignments"].score == pytest.approx(33)
-        assert grades["Assignments"].max_score == pytest.approx(40)
+        assert grades["Assignments"].score == pytest.approx(85.0)
+        assert grades["Assignments"].max_score == pytest.approx(100)
         assert grades["Final Exam"].score is None
 
 

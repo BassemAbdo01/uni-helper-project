@@ -1,0 +1,298 @@
+SYSC 2310 - A:B
+Introduction to Digital Systems
+FALL 2026
+Meeting Location
+Section A: AT 302
+Section B: SA THB
+Instructor
+Rose (Shaghayegh) Gomar
+Email: RoseGomar@cunet.carleton.ca
+Office Hours: TBD on Brightspace
+Office Location
+ME4521
+Brightspace Course
+https://brightspace.carleton.ca/
+Calendar Description
+Number systems: binary, decimal, hexadecimal. Digital representation of information. Computer arithmetic: integer, floating
+point, fixed point. Boolean logic, realization as basic digital circuits. Applications: simple memory circuits, synchronous
+sequential circuits for computer systems. Finite state machines, state graphs, counters, adders. Asynchronous sequential
+circuits. Races.
+
+Lectures three hours a week, laboratory three hours alternate weeks.
+http://calendar.carleton.ca/undergrad/courses/SYSC/ 
+Course Objectives
+The objective of this course is to provide knowledge on fundamentals of digital systems. In the design and implementation of
+digital systems, all information is encoded, processed, and communicated as binary values (i.e. using 0’s and 1’s). These
+systems are built from simple digital logic gates that manipulate binary values. Digital memory circuits are used to store binary
+values over time. Digital systems frequently utilize finite state machines to control the manipulation of information as a
+sequence of steps. A clock is often used to control the pace of data processing and communication. Although a clock provides
+a well-defined reference for sequencing steps, circuits can sometimes be designed to operate asynchronously (i.e., without a
+clock) to speed up processing.
+Prerequisites
+ ECOR 1031, ECOR 1032, MATH 1104, PHYS 1004 and enrolment in Computer Systems Engineering, Communications
+Engineering, or Software Engineering.
+Preclusions
+Precludes additional credit for ELEC 2607.
+Prior Knowledge
+Students should:
+Have a basic understanding of the ordinary mathematical system and algebra.
+
+Graduate Attributes and Accreditation
+The Canadian Engineering Accreditation Board (CEAB) requires graduates of undergraduate engineering programs to
+possess 12 graduate attributes (GAs). Every course in our program impart some component of these attributes. In addition,
+the CEAB expects the content of every program to have certain minimum numbers of hours in various Curriculum Content
+categories. The CEAB Curriculum Content, Learning Objectives and GAs for this course are described in the following
+sections.
+CEAB Curriculum Content
+Math
+Natural Science
+Complementary
+Studies
+Engineering Science
+Engineering Design
+50%
+50%
+Learning Outcomes
+By the end of this course, students should be able to:
+Define concepts of digital representation of information.
+Ability to work effectively with a variety of number systems and numeric representations, including signed and unsigned
+binary, hexadecimal, two's complement, fixed point, and floating point.
+Understand the basic building blocks of digital systems.
+Understand Boolean Algebra and formulate, analyze and simplify Boolean functions.
+Apply analysis skills to correctly describe the behavior of given combinational and sequential digital logic circuits.
+Able to design, implement and analyze combinational logic with digital gates and sequential circuits with flip-flops.
+Capable of designing and implementing simple finite state machines.
+
+Evaluated GA Indicators
+GA Indicator
+Assessment Tool
+1.7.S: Knowledge Base: Introduced: Electronics and circuits
+1-7
+2.1: Problem Analysis: Developed: Problem definition
+2-7
+4.6: Design: Introduced: Alternate solution(s) definition
+4-7
+4.7: Design: Developed: Evaluation based on engineering principles
+4-7
+5.1: Use of Engineering Tools: Introduced: Diagrams and engineering sketches
+5-7
+Required Texts
+Digital Design With an Introduction to the Verilog HDL, VHDL, and SystemVerilog
+ISBN: 9781292231167
+Authors: M. Morris Mano, Michael D. Ciletti
+Publisher: Pearson
+Publication Date: 2018-05-24
+Edition: 6
+Material Cost: 125 CAD
+Cost of Educational Materials
+Although textbooks are recommended for additional reading and practice, students are not required to purchase any
+textbooks or other learning materials for this course.
+Course Schedule
+Lectures:
+Lectures: 
+Section B: Mondays - Wednesdays 8:35-9:55 AM in AT302
+
+Section A: Mondays - Wednesdays 2:35 AM-3:55 PM in SA THB
+Labs: 
+•L1O, L2O, L3O (odd week labs) First lab starts in the week of Sep 14th
+•L1E, L2E, L3E (even week labs) First lab starts in the week of Sep 21th
+Evaluation and Marking Scheme
+The breakdown of the course examination components are given below:
+•In order to pass the course, you must get
+At least 50% overall AND
+At least 50% on the lab component AND
+At least 50% on the combination of midterm and final exams. 
+•For example, a student who gets 38/75 for midterm and final, 10/15 on the labs, 2/10 on the assignments will pass the
+course however student who gets 15/15 for the labs, 10/10 on the assignments but 30/75 for the combined midterm and final
+
+exam fails the course.
+•Exams will be paper-based. 
+•The majority of the questions will be multiple-choice or multiple-select, with one written question that must be answered in
+booklet.
+Labs
+•Labs are scheduled bi-weekly. Attendance at labs is mandatory.
+•You are required to sign an attendance sheet upon arrival.
+•Each lab lasts approximately three hours. Your work must be ready for checkout 25 minutes before the lab conclusion. For
+example, if your lab finishes at 5:25 PM, your lab experiment must be complete by 5 PM as the last 25 minutes is reserved for
+the checkout process.
+•Your task completion must be verified by your Teaching Assistant (TA) during each lab session for checkout purposes. TAs
+may inquire about your experiment process. The checkout and any questions TAs may ask are worth a minimum of 10 points
+towards each lab's total grade.
+•While you can work on the lab experiments ahead of time at home, you must be present in the lab for your TAs to verify your
+work and check out. You must not be more than an hour late after the lab starts in order to check out.
+•Please be aware that TA verification is necessary for lab checkout. However, this verification does not guarantee a perfect
+score (100%) on your lab report. It remains your responsibility to refer to the lab rubric (which is posted next to the lab report
+submission Dropbox on Brightspace) and prepare your report accordingly.
+•Lab reports are due one full day after completing your lab session. For example, if your lab finishes at 2:25 PM on Monday,
+you have time up to 2:25 PM on Tuesday. However, the submission remains open for one additional day with a 10% penalty.
+Because of this flexibility late reports will not be accepted.
+
+•While conducting the lab, ensure to capture necessary screenshots and save them on a USB drive. It is not possible to return
+to the lab at a later time if you forget to save your screenshots on your device and leave them in the lab computers.
+•Any programs or circuit screenshots submitted for labs or assignments must include a few lines of comments that include
+your first name, last name, and student ID. Preferably, also include a brief introduction to the experiment, such as the lab
+number or a description of the experiment. This will be considered part of proper documentation and will contribute to the
+points for that component.
+•Students are not allowed to switch their lab session or attend another lab section if they miss their lab.
+•It is highly advisable to review the lab experiment and the rubric to complete any required pre-lab before each lab session
+and for better preparedness.
+•Any required pre-lab will be due by the start of the lab session. For example, if your lab starts at 2:25 PM on Monday, your
+pre-lab deadline will be 2:25 PM on Monday. No exception will be made for pre-labs as it is expected that students submit
+their pre-labs prior to the lab experiment.
+•It is your responsibility to ensure you upload the correct files for assignments or lab reports. If you upload the wrong file, you
+will receive a score of 0, and correct files will not be accepted after the deadline.
+•Labs will be marked by TAs, you have 48 hours after releasing the grades to contact your TA and make an enquiry about
+your lab grade. After this period, your lab grade is considered final.
+•Students are not allowed to switch their lab session or attend another lab section if they miss their lab.
+•It is highly advisable to review the lab experiment and the rubric to complete any required pre-lab before each lab session
+and for better preparedness.
+•Any required pre-lab will be due by the start of the lab session. For example, if your lab starts at 2:25 PM on Monday, your
+pre-lab deadline will be 2:25 PM on Monday. No exception will be made for pre-labs as it is expected that students submit
+their pre-labs prior to the lab experiment.
+
+•It is your responsibility to ensure you upload the correct files for assignments or lab reports. If you upload the wrong file, you
+will receive a score of 0, and correct files will not be accepted after the deadline.
+•Labs will be marked by TAs, you have 48 hours after the grades to contact your TA and make an enquiry about your lab
+grade. After this period, your lab grade is considered final.
+·Missing a lab session will result in a score of 0 for that particular lab. 
+·Your lowest lab grade will be dropped at the end of the semester. Because of this flexibility, no additional exceptions are
+accepted. You may want to keep that one chance for emergencies. 
+·Information about lab assignments will be posted on Brightspace under the lab information module.
+·You do NOT need to send an email to the instructor for your lowest lab grade to be dropped, this is done automatically at the
+end of the semester. 
+Assignments
+·Assignments will be posted on Brightspace in the form of quizzes. When grades are released, you must check the quiz
+section on Brightspace (tools/quizzes) to find your attempts and grades. 
+·Assignments are in the form of quizzes and mostly include multiple-choice questions. However, students must also upload
+their detailed solutions to receive full marks.
+·A separate Dropbox is created for each assignment for students to upload their detailed solutions in the form of a single PDF
+file. This file is not marked, but is necessary for the assignment to be graded. This file has a grade of 1 point, which means it
+can be either 0 or 1. At the end of the semester, the grade of this file is multiplied by the assignment quiz grade. Therefore, if
+you do not upload your detailed solution, you will receive 0 multiplied by the assignment quiz grade, resulting in a grade of 0
+for that assignment.
+
+·You will normally have 1-2 weeks to complete assignments. For more detailed information, refer to the Brightspace page and
+review the assignment deadlines. 
+·The submission remains open for one full day after the deadline with a 10% penalty. After this one day, the submission will be
+closed. Because of this flexibility, if you are late by more than one day, your assignment will not be accepted.
+•If you miss any assignment, you will get 0. However, the lowest assignment grade will be dropped at the end of the semester.
+Therefore, exceptions will not be made for extending assignment deadlines for individuals. It is highly recommended to
+reserve this opportunity for emergencies. 
+•You do not need to send an email to the instructor for your lowest or 0 assignment grade to be dropped; this is done
+automatically at the end of the semester. 
+Midterm and Final Exam
+·The midterm exam is worth 20-25% and the final exam is worth 50-55% of your grade, based on your performance.
+·At the end of the semester, two grading schemes will be used for each student:
+1. Midterm 20% and final 55%
+2. Midterm 25% and final 50%
+·The greater of the two will be considered your final grade.
+Midterm Exam
+·Closed-book, mixed paper in-person exam. 
+·Some questions may need to be answered in a booklet.
+·The exam time will be communicated as soon as the exam office fixes the date.
+
+·The exam may include multiple-choice, short-answer, and problem-solving questions.
+·A separate module will be created for the midterm and final exams on Brightspace, and all necessary information regarding
+the midterm exam will be posted in the corresponding modules before the exam.
+·There is no makeup midterm exam.
+·Students who are unable to write the midterm exam due to illness or other extenuating circumstances can request to have
+the weight of the midterm added to the final exam. 
+·These requests must be made no later than 3 days after the exam date and must be supported by appropriate
+documentation.
+·Students can also request permission to write the midterm at a later date. These exams will be graded to provide feedback,
+but the mark will not be used in calculating the final grade and it is only meant to provide you with some feedback.
+Final Exam
+•Closed-book, paper-based in-person exam.
+•Final exam duration will be approximately 2.5 hours and will cover the entire course. 
+•Final exams will be scheduled by the exam office during the examination week and announced later in the semester.
+•A relatively long exam including multiple-choice, short-answer, and problem-solving questions. 
+·Students who are unable to write the final examination due to serious illness, emergency, or other circumstances beyond
+their control may apply for accommodation by contacting the Registrar’s office. Consult Section 4.3 of the University Calendar.
+
+Requests for Academic Accommodations
+Carleton is committed to providing academic accessibility for all individuals. You may need special arrangements to meet your
+academic obligations during the term. The accommodation request processes, including information about the Academic
+Consideration Policy for Students in Medical and Other Extenuating Circumstances, are outlined on the Academic
+Accommodations website (students.carleton.ca/course-outline)
+Final Grades
+Standing in a course is determined by the course instructor subject to the approval of the Faculty Dean. This means that
+grades submitted by the instructor may be subject to revision. No grades are final until they have been approved by the Dean.
+Late Assignments
+Assignments can be submitted within one day after the deadline with 10% penalty. Assignments later than 24 hours will NOT
+be accepted and graded as 0. 
+Final Exam Policy
+i. Final exams are for evaluation purpose and will not be returned to students.
+ii. Students who are unable to write the final examination because of a serious illness/emergency or other circumstances
+beyond their control may apply for accommodation by contacting the Registrar’s office. Consult Section 4.3 of the
+University Calendar:
+https://calendar.carleton.ca/undergrad/regulations/academicregulationsoftheuniversity/examinations/
+Laboratory Health & Safety Information
+EHS Virtual Health and Safety Board:
+https://carleton.ca/ehs/programs/operational-health-safety/virtual-health-and-safety-board/ 
+
+ EHS Lab Safety site:
+https://carleton.ca/ehs/programs/working-lab/laboratory-health-and-safety/ 
+Generative Artificial Intelligence (AI)
+AI use in this course: Students may use AI tools for basic word processing functions, including grammar and spell checking
+(e.g. Grammarly, Microsoft Word Editor, Copilot)
+Documenting AI use: It is not necessary to document the use of AI for the permitted purposes listed above. If you have
+questions about a specific use of AI that isn’t listed above, please consult your instructor.
+Why have I adopted this policy? This policy ensures that student voices and ideas are prioritized and authentically
+represented, maintaining the integrity of the work produced by students while allowing basic support to enhance clarity,
+correctness, layout and flow of ideas. The goal of adopting a limited use of AI is to help students develop foundational skills in
+writing and critical thinking by practicing substantive content creation without the support of AI.
+This is an introductory course, and research indicates that there are no benefits to using AI at this early stage of learning for
+problem solving. Therefore, the use of AI is not permitted for problem-solving in this course, except in some in-class activities
+under the instructor's supervision. 
+Copyright
+The materials (including the course outline and any slides, posted notes, videos, labs, project, assignments, quizzes, exams
+and solutions) created for this course and posted on this web site are intended for personal use and may not be reproduced
+or redistributed or posted on any web site without prior written permission from the author(s). 
+Policy on Classroom Recording
+Unauthorized student recording of classroom or other academic activities (including advising sessions or office hours) is
+prohibited. Unauthorized recording is unethical and may also be a violation of University policy. Students requesting the use
+
+of assistive technology as an accommodation should contact the Paul Menton Centre. Unauthorized use of classroom
+recordings – including distributing or posting them – is also prohibited. Under the University’s Copyright Policy, faculty own the
+copyright to instructional materials – including those resources created specifically for the purposes of instruction, such as
+lectures slides, lecture notes, and presentations. Students cannot copy, reproduce, display, or distribute these materials or
+otherwise circulate these materials without the instructor’s written permission. Students who engage in unauthorized
+recording, unauthorized use of a recording, or unauthorized distribution of instructional materials will be referred to the
+appropriate University office for follow-up.
+Human Rights Statement
+Should you have concerns about harassment or discrimination relating to human rights grounds, including age, ancestry,
+citizenship, colour, creed (religion), disability, ethnic origin, family status, gender expression, gender identity, marital status,
+place of origin, race, sex (including pregnancy), or sexual orientation, please contact the Department of Equity and Inclusive
+Communities at equity@carleton.ca.
+Plagiarism
+The University Academic Integrity Policy defines plagiarism as “presenting, whether intentionally or not, the ideas, expression
+of ideas or work of others as one’s own.” This includes reproducing or paraphrasing portions of someone else’s published or
+unpublished material, regardless of the source, and presenting these as one’s own without proper citation or reference to the
+original source. Examples of sources from which the ideas, expressions of ideas or works of others may be drawn from
+include but are not limited to: books, articles, papers, literary compositions and phrases, performance compositions, chemical
+compounds, artworks, laboratory reports, research results, calculations and the results of calculations, diagrams,
+constructions, computer reports, computer code/software, material on the internet and/or conversations.
+Statement on Student Mental Health
+As a student you may experience a range of mental health challenges that significantly impact your academic success and
+overall well-being. If you need help, please speak to someone. There are numerous resources available both on- and off-
+
+campus to support you. For more information, please consult https://wellness.carleton.ca/
+Resources Available
+Emergency Resources (on and off campus)
+Crisis/Urgent Counselling Support: 613-520-6674 (Mon-Fri, 8:30-4:30)
+Suicide Crisis Helpline: call or text 9-8-8, 24 hours a day, 7 days a week.
+For immediate danger or urgent medical support: call 9-1-1
+Carleton Resources
+Mental Health and Wellbeing: https://carleton.ca/wellness/
+Health & Counselling Services: https://carleton.ca/health/
+Paul Menton Centre: https://carleton.ca/pmc/
+Academic Advising Centre (AAC): https://carleton.ca/academicadvising/
+Centre for Student Academic Support (CSAS): https://carleton.ca/csas/
+Equity & Inclusivity Communities: https://carleton.ca/equity/
+Off Campus Resources
+Distress Centre of Ottawa and Region: call 613-238-3311, text 343-306-5550, or connect online at
+https://www.dcottawa.on.ca/ 
+Mental Health Crisis Service: call 613-722-6914 or toll-free 1-866-996-0991, or connect online at
+http://www.crisisline.ca/
+Good2Talk: call 1-866-925-5454 or connect online at https://good2talk.ca/
+The Walk-In Counselling Clinic: for online or on-site service https://walkincounselling.com
