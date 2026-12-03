@@ -1,5 +1,22 @@
 # Nexora roadmap
 
+## The vision
+
+Nexora is the app that knows your semester better than you do, and tells you
+exactly what to do next. It doesn't just show a grade. It acts on it: when a
+mark posts, Nexora recalculates under the course's real rules, tells the
+student what changed and what it means, and reshapes their study plan around
+what they now need.
+
+**Every feature should serve that loop: know → explain → act.**
+
+Read that as a test to apply to work already in the queue, not only to new
+work. A feature that only *shows* something is half-built: the grade on the
+dashboard card knows, the "what do I need on the final" line explains, and
+nothing yet acts on either.
+
+---
+
 The live queue. Updated after a full production walkthrough on 2026-10-22.
 
 **Calendar export and the study planner are built** and have been removed from
@@ -202,7 +219,29 @@ sections below do not say:
      anything;
    - the unprompted analysis could delete hand-entered marks, which was
      already true on the narrower candidate list.
-3. **Brightspace grade sync** — audit first
+3. **Brightspace grade sync.** The audit is **done** —
+   `docs/BRIGHTSPACE_GRADES_AUDIT_V1.md`, measured 2026-12-02 against 39 real
+   courses and 556 grade items. Four things in it change the plan:
+
+   - **`AssociatedTool.ToolItemId` is the id Nexora already stores.** Half the
+     items (278/556) map to a dropbox or quiz EXACTLY, with no name matching
+     and no student input. Name matching and asking the student are the second
+     and third tiers, not the first.
+   - **Item `Weight` is category-relative.** A lab reading `Weight: 8.333` is
+     worth 0.5% of the course. Reading it directly is 16x wrong.
+   - **Brightspace's weights do not add up on 20 of 28 courses** (totals from
+     21 to 220). So "flag it when Brightspace disagrees with the outline" has
+     to be gated on Brightspace being self-consistent first, or it fires on
+     three courses in four and gets ignored.
+   - **`ReleasedDate` is empty on all 482 values**; `LastModified` is the
+     posted time. And the **final calculated grade is unusable** — 404 on 34
+     of 39, wrong where it answers.
+
+   Phase B then: synced marks into `GradeEntry` with provenance and posted
+   time, id-first mapping, never overwrite a typed mark silently, additive
+   migration. Phase C: one event per posted mark that explains what it changed
+   ("you now need 58% on the final to keep your B"), a saved target per
+   course, and the at-risk courses pulling study hours.
 4. **Job system** — heartbeat, 3-attempt cap, idempotency, startup requeue, env flag off
 5. **Ask Nexora ordering** + study blocks and timetable on the Calendar
 6. **Export + archive** — transient storage, expiring link is the policy
