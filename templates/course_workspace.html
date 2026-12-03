@@ -392,12 +392,22 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
                   {% if varies_by_option %}<span class="gc-weight gc-weight-multi">Multiple options</span>{% else %}<span class="gc-weight">{{ g.weight|round(1) }}%</span>{% endif %}
                 </div>
               </div>
+              {# A WEIGHT IS NEVER A MAX SCORE. This box used to be pre-filled
+                 with the component's weight whenever no mark had been entered,
+                 so a final worth 55% rendered "0 / 55" and a midterm worth 20%
+                 rendered "0 / 20" -- read as marks, in a box, beside a slash.
+                 Worse than misleading: the value was FILLED, so a student
+                 typing 18 saved 18/20 for a test that was really out of 85,
+                 and the weight became a real maximum in the database.
+
+                 An unmarked component has no maximum, so the box is empty with
+                 a neutral placeholder and the student supplies both halves of
+                 their own mark. Attendance keeps a default because the "out of"
+                 there is a count of sessions, which the outline states. #}
               {% if is_attendance %}
                 {% set default_max = g.max_score if g.max_score else 5 %}
-              {% elif varies_by_option %}
-                {% set default_max = g.max_score if (g.score is not none and g.max_score) else 100 %}
               {% else %}
-                {% set default_max = g.max_score if (g.score is not none and g.max_score) else (g.weight|round(0)|int if g.weight and g.weight >= 1 else 100) %}
+                {% set default_max = g.max_score if (g.score is not none and g.max_score) else '' %}
               {% endif %}
               {% set default_earned = g.score if g.score is not none else '' %}
               <div class="gc-ring-row">
@@ -424,7 +434,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
                   <div class="gc-marks-inputs">
                     <input class="edit-earned gc-mark-input" type="text" inputmode="decimal" placeholder="0" value="{{ default_earned }}" aria-label="0">
                     <span class="gc-mark-slash">/</span>
-                    <input class="edit-max-input gc-mark-input" type="text" inputmode="decimal" placeholder="{{ default_max }}" value="{{ default_max }}" aria-label="{{ default_max }}">
+                    <input class="edit-max-input gc-mark-input" type="text" inputmode="decimal" placeholder="{{ default_max if default_max != '' else 'out of' }}" value="{{ default_max }}" aria-label="Out of">
                   </div>
                   <button class="gc-save-fallback save-grade" type="button" title="Marks save automatically">Save now</button>
                 </div>
@@ -459,7 +469,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
               </details>
               {% else %}
               <p class="gc-autosave-hint meta">Saves automatically as you type.</p>
-              <p class="gc-hint">{% if is_attendance %}Number of sessions attended, out of {{ default_max }} total.{% elif g.notes %}{{ g.notes }}{% else %}Defaults to out of {{ default_max }} to match this component's weight &mdash; change it to match your real mark, e.g. <b>72/85</b>.{% endif %}</p>
+              <p class="gc-hint">{% if is_attendance %}Number of sessions attended, out of {{ default_max }} total.{% elif g.notes %}{{ g.notes }}{% else %}Enter your mark as it was given, e.g. <b>72/85</b>. This component is worth {{ g.weight|round(1) }}% of the course, which is not what it was marked out of.{% endif %}</p>
               {% endif %}
               <p class="gc-warn" data-converted-note hidden>That's over 100% of this component's marks.</p>
             </article>
