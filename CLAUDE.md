@@ -6,6 +6,22 @@ workspaces, AI course-outline analysis, grade calculation, study tools.
 "Nexora" is the product name. The repo/folder is `uni-helper-project`; there is
 no folder called `nexora`.
 
+## The three rules that outrank everything else
+
+Added at Bassem's request, 2026-12-03, and they are the tie-breaker whenever
+anything below conflicts with them.
+
+1. **Accuracy and security come first.** One wrong grade, one false claim or
+   one data leak destroys trust. If Nexora is not sure, it says so plainly. It
+   never guesses a number.
+2. **If a new user needs it explained, it is broken.** Clean beats complete.
+3. **Nothing on the site may claim something the app does not do today.**
+
+Rule 1 is the one this file is mostly a record of: every section below exists
+because a number was confidently wrong somewhere. Rule 3 covers the public
+pages, which are the part nobody re-reads -- a claim that was true when it was
+written is still a false claim once the feature changes.
+
 ## Layout
 
 | Path | What |
@@ -2638,17 +2654,222 @@ of them.
   -- the `sync_state='dismissed'` rule, found by the test rather than by
   reading.
 
-Aggregation is **points over points**, not the mean of percentages, which
-differ the moment one lab is out of 15. A `NumberOfLowestToDrop` rule (set on
-12 of the categories measured) is applied **only once every instance is
-marked**: dropping the lowest of the three labs that have happened, out of
-twelve, flatters a grade the student is about to be judged on. A `PassFail` or
-`Text` item never becomes a percentage -- `DisplayedGrade` is what there is,
-the same way an unmarked row is not a zero. An item Brightspace excludes from
-its own calculation is not averaged in, because that one is a boolean rather
-than a number and so does not rest on the arithmetic that is often broken --
-but a student who maps it by hand outranks that, since the outline decides
-what counts and they have read it.
+Aggregation used to be **points over points**, on the reasoning that
+percentages differ the moment one lab is out of 15. That reasoning is
+backwards and it was wrong for two years: if the category says three labs are
+equally weighted, a lab out of 50 counting five times a lab out of 10 is the
+bug, not the fix. `_aggregate_component` is the single place it happens now,
+and it chooses between two rules by reading the gradebook rather than assuming
+one:
+
+- **Parts of ONE assessment use the total.** `_split_total_from_parts`. A
+  midterm arrives as `Mid_MCQ 57/60`, `Mid_Last_Question 30/30` and
+  `Midterm_Total 87/90`; adding all three gave 174/180, which is 96.67% --
+  the right answer by accident, from the same marks counted twice. It stops
+  being right the moment a part has not been marked while the total has, and
+  then the parts alone read 100%.
+
+  The signal is **arithmetic, never a name** -- a course calls these whatever
+  it likes -- and the whole difficulty is that **three ordinary labs out of
+  25, 35 and 60 are arithmetically identical to a total and its two parts.**
+  Reading those three as a total deletes two real marks and reports the
+  third, so the sum match is a precondition and never the decision. Three
+  conditions, all required:
+
+  1. one item's maximum equals the sum of the others', with at least two
+     others -- the shape;
+  2. **no other item carries a weight of its own.** A part of one assessment
+     is weighted 0 or null, because the total is what carries the category's
+     weight; three quizzes the gradebook prices individually are three
+     quizzes. This is the condition that holds in a weighted gradebook, and
+     `priced_instances_are_never_read_as_a_total` is three quizzes whose
+     marks AND maxima both add up by coincidence, where it is the only thing
+     left standing between the student and a lost mark;
+  3. **the marks agree too** -- either the total is marked while a part is
+     not (the shape that made this necessary), or everything is marked and
+     the parts sum to the total. A points-based category states no weight at
+     all, so condition 2 cannot see it; what settles it there is that real
+     parts add up to their own total and unrelated labs do not
+     (`an_unpriced_category_is_not_read_as_parts_of_one`).
+
+  Each of 2 and 3 was confirmed load-bearing by disabling it and watching its
+  corpus case fail. The breakdown still SAYS which item it treated as a
+  total, because a reading this delicate must be visible.
+- **Separate instances average their PERCENTAGES.** 80%, 50% and 100% is
+  76.67%; points over points reports 85%, which is those same three marks
+  weighted by how big each quiz happened to be.
+
+  **And the average is UNWEIGHTED, even where the gradebook prices the
+  instances differently.** This looks like an improvement waiting to be made
+  and it is the wrong direction: these items are mapped onto a component the
+  OUTLINE states, and the outline says "Quizzes 20%" without saying how the
+  quizzes divide that 20 between themselves. Brightspace's item weight is
+  Brightspace's scheme. The only thing Nexora uses a derived weight for is
+  deciding whether to tell the student the two sources disagree -- so letting
+  it shape the figure is the disagreement rather than a reading of it. Built,
+  measured as dead code, and backed out deliberately; `_item_record` carries
+  `weight` for condition 2 above and for nothing else.
+
+Points over points survives only inside a single assessment, where it is the
+only meaning there is.
+
+**An average is stored out of 100**, because it has no "out of" of its own.
+Never out of the component's weight -- see the rule below.
+
+**A zero with no grade released is PENDING, not a mark.** `_grade_is_released`.
+Brightspace creates the value row with the grade item, so a final nobody has
+sat reads `0 / 25` and a midterm in three weeks reads `0 / 60`. This single
+defect produced every wrong figure in the December report: a student perfect
+on everything written was shown **42.75%** against a real 91.7%, with "you
+need -0.45% on the final" under it. What separates a placeholder from a real
+zero is the **displayed** grade -- the LMS writes one when it has marked
+something -- and that is the only signal in the payload that does.
+
+The counter-case matters more than the case: **a zero the instructor entered
+still counts.** Leaving a missed assignment out overstates a grade, and a
+student who skipped one has to see it. So a zero with `0 / 35` displayed is a
+mark, and only a bare zero is a placeholder. Because Nexora is reading a
+convention rather than a fact at that point, `_grade_needs_confirming` lists
+it for the student: "not counted, because the mark has not been released".
+
+A `NumberOfLowestToDrop` rule (set on 12 of the categories measured) is
+applied **only once every instance is marked**: dropping the lowest of the
+three labs that have happened, out of twelve, flatters a grade the student is
+about to be judged on. That gate used to be defeated by the rule above --
+Assignment 5's unmarked `0 / 35` counted as an instance, so all six were "in"
+and the drop fired a month early. One general rule fixing another is the shape
+to aim for.
+
+A `PassFail` or `Text` item never becomes a percentage -- `DisplayedGrade` is
+what there is, the same way an unmarked row is not a zero. An item Brightspace
+excludes from its own calculation is not averaged in, because that one is a
+boolean rather than a number and so does not rest on the arithmetic that is
+often broken -- but a student who maps it by hand outranks that, since the
+outline decides what counts and they have read it.
+
+### A weight is never a max score, anywhere
+
+A component weighted 55 is not a component marked out of 55.
+`course_workspace.html` pre-filled the "out of" box with the component's
+weight whenever no mark had been entered, so a final worth 55% rendered
+**0 / 55** and a midterm worth 20% rendered **0 / 20** -- in a box, beside a
+slash, which is how a student reads a mark. The hint under it said so out
+loud: "defaults to out of 20 to match this component's weight".
+
+Worse than misleading, because the value was **filled** rather than a
+placeholder: a student typing 18 saved `18/20` for a test that was really out
+of 85, and the weight became a real maximum in the database. An unmarked
+component has no maximum at all, so the box is empty and the student supplies
+both halves of their own mark. Attendance keeps a default, because its "out
+of" is a count of sessions the outline states.
+
+### A component says what its figure rests on
+
+`_component_breakdown` / `_how_this_was_calculated`, returned as
+`component_rows` on every result. `_compute_official_result` had no
+per-component output at all, so "How this was calculated" is new output rather
+than a display change.
+
+Each row carries `percent`, `pending`, `based_on` / `of`, `dropped`, the items
+that fed it, and a sentence. **"90.6%" and "90.6%, the average of 3 marks, 1
+still to be marked" are different claims, and only the second is honest while
+an assessment is outstanding** -- a card reading "55.0 / 55.0, your average
+across all 4" for a student who had written three of four tests is what
+started this.
+
+`low` and `high` ride along on the same record: where the component can still
+FINISH, with 0 and 100 substituted for everything outstanding. They are what
+every pass rule is answered against, below.
+
+### A requirement is answered only when the answer is provable
+
+`_rule_verdict(low, high, required)`. `_evaluate_pass_rules` has always been
+tri-state and the whole section above is about the False direction -- a rule
+Nexora could not evaluate must never fail a student. The other direction was
+still open, and it is the one that was live:
+
+**A lab requirement was reported SATISFIED for a student with no lab marks at
+all.** Two separate causes, both general:
+
+- `Pre-Lab Quiz` was mapped into the `Labs` component, because the stem test
+  was plain containment and "lab" sits inside "pre lab quiz". `_stems_match`
+  is a **prefix on a token boundary**, in either direction -- a gradebook
+  names an instance after its group ("Assignment 3: Gate-level
+  implementation"), and an outline names a group more fully than the gradebook
+  does, so both directions are legitimate, but **a word in front changes the
+  assessment**. Same family as a bare "final" matching "Final Lab Exam", same
+  fix as `_stem_owns`.
+- the rule's threshold was under a key the evaluator did not read, and
+  `float(rule.get('minimum_percent') or 0)` turned that into **a minimum of
+  0%** -- unfailable, and reported as met. `_rule_minimum` accepts every key
+  the model has been seen to use and returns **None** otherwise, which leaves
+  the rule visible and unenforced. A threshold Nexora cannot read is not a
+  threshold of zero.
+
+With those fixed the verdict itself is arithmetic: `True` only where the
+requirement cannot fail whatever happens to the marks still outstanding,
+`False` only where it can no longer be met, `None` the rest of the time, which
+is most of a term. Three of twelve labs at 100% has not satisfied a 50% lab
+requirement; it is on course to, and telling a student it is done is why they
+stop working on it.
+
+**It can still answer early, and that is the point of using bounds rather than
+"is everything in".** BIOL 1103's lecture half is worksheets 10, unit tests 30
+and the final 20: with the first two at full marks the half cannot finish
+below 66.67%, so the 50% minimum is settled before the final is sat. Reporting
+that as open would be the opposite error, and `test_an_unentered_mark_never_
+fails_a_requirement` pins it against
+`test_nothing_entered_leaves_every_requirement_open`.
+
+### A gradebook item the scheme does not cover is flagged
+
+`_uncovered_gradebook_items`. Counting one invents a scheme the outline does
+not state; dropping one loses a mark the student earned. Nexora does neither
+and says so instead -- and the silence is what let "Labs 16/16" happen, since
+nobody was told the quiz had nowhere to go. An item the student has already
+DECLINED is not listed again (`_STUDENT_DECIDED_MAP`): they were asked.
+
+### Two suites, and neither is the design
+
+`tests/golden/` holds the two real courses that came out wrong, with their real
+outline text and real gradebook rows and the exact result a student must be
+shown. `tests/corpus/` holds the PATTERNS behind them -- percentage averages,
+parts and totals, placeholder zeroes against real ones, drops before and after
+every instance is in, bonus, pass/fail items, excluded items, similar names,
+alternative schemes complete and incomplete, weights that do not total 100,
+three shapes that only LOOK like a total and its parts, and a requirement that
+is open, met, lost, unreadable or unbound.
+
+**A case earns its place by failing without the rule it is for.** Both of the
+conditions that HARDEN `_split_total_from_parts` -- the weight test and the
+corroboration test -- were disabled in turn, and the case written for each was
+watched to go red. A case that passes either way pins nothing, which is the
+lesson the identity-only dedupe key already taught one table over.
+
+They share one loader and one set of checkers (`tests/gradecases.py`) **on
+purpose**: a fix that passes a golden course and fails the pattern it belongs
+to has special-cased the course. No rule in `app.py` may be written against
+anything in `tests/golden/`.
+
+### GRADE_RULES=legacy is a rollback, not a feature
+
+There is no staging and no CI, and this engine decides whether a student is
+told they are passing. `GRADE_RULES=legacy` on Render puts every rule above
+back without a deploy. Everything it restores is a measured defect, so it is
+never the right answer for long -- it is there so a surprise on live data costs
+an environment variable rather than a revert.
+
+`scripts/shadow_grades.py` is how the choice gets made with numbers: it
+computes every real course's result under both settings and reports each one
+that changes, with the reason. Run it against a **restored backup** -- importing
+`app` runs `ensure_schema_columns()` and `grandfather_existing_accounts()`,
+which write, exactly as a boot does, so the script cannot honestly claim to be
+read-only all the way down. Everything after the import is, and on Postgres it
+is enforced with `default_transaction_read_only`.
+
+`tests/test_grade_rules_switch.py` drives one gradebook through both settings,
+because a switch nobody tests is a switch that does not work at the moment it
+is needed.
 
 **Never read the final calculated grade.** 404 on 34 of 39 courses, and where
 it answers it returned 0/110 for a course with marks in it.

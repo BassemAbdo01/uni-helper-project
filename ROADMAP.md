@@ -1,5 +1,21 @@
 # Nexora roadmap
 
+## The three rules that outrank everything else
+
+Added at Bassem's request, 2026-12-03, and they are the tie-breaker whenever
+anything below conflicts with them.
+
+1. **Accuracy and security come first.** One wrong grade, one false claim or
+   one data leak destroys trust. If Nexora is not sure, it says so plainly. It
+   never guesses a number.
+2. **If a new user needs it explained, it is broken.** Clean beats complete.
+3. **Nothing on the site may claim something the app does not do today.**
+
+Rule 1 is the one this file is mostly a record of: every section below exists
+because a number was confidently wrong somewhere. Rule 3 covers the public
+pages, which are the part nobody re-reads -- a claim that was true when it was
+written is still a false claim once the feature changes.
+
 ## The vision
 
 Nexora is the app that knows your semester better than you do, and tells you
@@ -25,6 +41,48 @@ the roadmap. What replaces "study planner" is narrower: teach Study plan's
 ELEC 2501"), and draw study blocks and the class timetable on the Calendar.
 
 ---
+
+# Grade engine — ten defects, one set of general rules
+
+Reported 2026-12-03 from two real courses, with screenshots. Ten numbered
+defects; the engine answered all ten with **seven general rules**, none of
+which mentions a course, an item name or a number from either report:
+
+| Rule | What it replaced |
+|---|---|
+| A zero with no grade released is PENDING; a zero with one is a MARK | every unwritten assessment counted as a real zero |
+| Equal-weight instances average PERCENTAGES | points over points, so a lab out of 50 counted five times a lab out of 10 |
+| Parts of one assessment use the TOTAL | parts added to the total that already contains them |
+| A drop or best-of waits until every instance is in | the drop fired a month early, off placeholder zeroes |
+| A weight is NEVER a max score | "0 / 55" pre-filled in the mark box for a final worth 55% |
+| A requirement is answered only when the answer is PROVABLE | a lab requirement reported SATISFIED with no lab marks |
+| An item the scheme does not cover is FLAGGED | silently counted, or silently dropped |
+
+Two sub-causes under the sixth, both general and both live: a `Pre-Lab Quiz`
+was mapped into `Labs` because the stem test was plain containment, and a
+threshold the evaluator could not read became `or 0` -- a minimum of zero,
+unfailable, reported as met.
+
+The reasoning is in CLAUDE.md. `tests/golden/` pins the two real courses,
+`tests/corpus/` pins the patterns, and they share one loader so a fix that
+passes a course and fails its pattern is caught as the special case it is.
+`GRADE_RULES=legacy` is the rollback; `scripts/shadow_grades.py` reports what
+the two engines disagree about on real data before anyone has to choose.
+
+**The shadow run has NOT been done against real data.** It needs the
+production `DATABASE_URL` or a restored backup, which this machine does not
+have; it has only been driven end to end against a seeded throwaway database,
+where it correctly reported a student perfect on all written work going from
+**FAIL / 41% / F** to an honest INCOMPLETE. Bassem reviews the real report
+before the new engine is what students see, so until then `GRADE_RULES=legacy`
+is the setting that reproduces today's behaviour exactly.
+
+Still open from that report: the outline's own rules are extracted and not all
+applied (a completed pre-course quiz satisfying its penalty, a solution-upload
+multiplier), and an outline whose weight table does not survive text
+extraction should be re-read as IMAGES before Nexora concludes it states no
+weights -- with anything inferred only from a worked example marked
+low-confidence and put to the student.
 
 # Part 1 — Bugs, ahead of everything
 
