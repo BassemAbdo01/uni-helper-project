@@ -74,6 +74,12 @@ def result(user_id, course=COURSE, **kwargs):
         return out
 
 
+def entry_named(nexora, user_id, name):
+    with nexora.app.app_context():
+        return nexora.GradeEntry.query.filter_by(
+            user_id=user_id, course_full=COURSE, name=name).first()
+
+
 def updates(user_id):
     import app as nexora
     with nexora.app.app_context():
@@ -430,3 +436,107 @@ def test_a_course_with_nothing_marked_pulls_nothing(client):
     client.post(f"/api/course/{COURSE}/target", json={"target": 85})
     with nexora.app.app_context():
         assert nexora._target_pressure(user_id) == {}
+
+
+# ------------------- a mark you typed over a synced one is YOURS
+#
+# The hole that was open on both sides. `source` stayed 'brightspace' or
+# 'canvas' after a hand edit, so the next sync saw a value it had not written
+# and put its own back without asking. Only the Brightspace conflict panel
+# could ever set 'manual', and Canvas had no panel at all -- so there a typed
+# correction could not survive half an hour.
+
+def test_editing_a_synced_mark_makes_it_yours(client):
+    import app as nexora
+    user_id = seed(client, {"Midterm": 70})
+    post_mark(client, 14)                       # Brightspace posts 14/20
+    row = entry_named(nexora, user_id, "Assignments")
+    assert row.source == "brightspace"
+
+    client.post(f"/api/course/{COURSE}/grades",
+                json={"id": row.id, "name": "Assignments", "weight": 10,
+                      "score": "18/20", "max_score": 20})
+    assert entry_named(nexora, user_id, "Assignments").source == "manual"
+
+
+def test_a_sync_never_puts_its_own_number_back_over_yours(client):
+    """The failure this prevents: the student corrects a mark, walks away, and
+    the next sync silently restores the LMS's figure."""
+    import app as nexora
+    user_id = seed(client, {"Midterm": 70})
+    post_mark(client, 14)
+    row = entry_named(nexora, user_id, "Assignments")
+    client.post(f"/api/course/{COURSE}/grades",
+                json={"id": row.id, "name": "Assignments", "weight": 10,
+                      "score": "18/20", "max_score": 20})
+
+    post_mark(client, 14)                       # the LMS insists
+    after = entry_named(nexora, user_id, "Assignments")
+    assert after.score == 18, "the student's own mark was overwritten"
+    assert after.source == "manual"
+
+
+def test_the_conflict_is_shown_rather_than_settled_silently(client):
+    """Keeping their figure is not the end of it -- the disagreement has to be
+    visible, or the student cannot tell Nexora is ignoring the LMS."""
+    import app as nexora
+    user_id = seed(client, {"Midterm": 70})
+    post_mark(client, 14)
+    row = entry_named(nexora, user_id, "Assignments")
+    client.post(f"/api/course/{COURSE}/grades",
+                json={"id": row.id, "name": "Assignments", "weight": 10,
+                      "score": "18/20", "max_score": 20})
+    post_mark(client, 14)
+    with nexora.app.app_context():
+        flags = {r.conflict for r in nexora.SyncedGrade.query.filter_by(
+            user_id=user_id, course_full=COURSE).all()}
+    assert "kept_mine" in flags
+
+
+def test_renaming_a_synced_row_does_not_claim_it(client):
+    """The grade sheet autosaves. If any touch claimed the row, every synced
+    mark would detach from its LMS the first time the page was opened.
+
+    The mark is re-posted UNCHANGED here, in the "14/20" form the page
+    actually sends. Written with a bare 14 this test failed, and correctly:
+    `_parse_mark_entry` reads a bare number as a percentage, so 14 meant 14%
+    and the row really had been changed. Same trap that once stored 4 out of
+    20 as 4%."""
+    import app as nexora
+    user_id = seed(client, {"Midterm": 70})
+    post_mark(client, 14)
+    row = entry_named(nexora, user_id, "Assignments")
+    client.post(f"/api/course/{COURSE}/grades",
+                json={"id": row.id, "name": "Assignments (week 9)", "weight": 12,
+                      "score": "14/20", "max_score": 20})
+    after = entry_named(nexora, user_id, "Assignments (week 9)")
+    assert after.source == "brightspace", "a rename is bookkeeping, not a mark"
+    assert after.weight == 12
+
+
+def test_clearing_a_synced_mark_claims_it_too(client):
+    """"I did not get that" is a statement about the mark, and a sync putting
+    the number back would be the same overwrite by another road."""
+    import app as nexora
+    user_id = seed(client, {"Midterm": 70})
+    post_mark(client, 14)
+    row = entry_named(nexora, user_id, "Assignments")
+    client.post(f"/api/course/{COURSE}/grades",
+                json={"id": row.id, "name": "Assignments", "weight": 10,
+                      "score": "", "max_score": 20})
+    after = entry_named(nexora, user_id, "Assignments")
+    assert after.score is None
+    assert after.source == "manual"
+
+
+def test_a_row_nobody_synced_is_not_relabelled(client):
+    """A hand-entered row is already the student's. Marking it 'manual' would
+    claim they had been ASKED and declined, which is a different fact --
+    `_evaluate_pass_rules` once more."""
+    import app as nexora
+    user_id = seed(client, {"Midterm": 70})
+    row = entry_named(nexora, user_id, "Midterm")
+    client.post(f"/api/course/{COURSE}/grades",
+                json={"id": row.id, "name": "Midterm", "weight": 30,
+                      "score": "81/100", "max_score": 100})
+    assert entry_named(nexora, user_id, "Midterm").source == ""

@@ -696,11 +696,23 @@ def test_a_failed_values_fetch_never_clears_marks_that_are_already_there(client)
 
 # ----------------------------------------------- Canvas, through one definition
 
-def test_canvas_moves_its_join_key_off_the_note_the_student_reads(client):
-    """`notes` is a field the student edits on their own grade sheet, and a
-    join key had no business living in it: clearing the note detached the row
-    from Canvas for ever, and until then they were reading "canvas:5512"
-    where a sentence belongs. The legacy value is migrated, not duplicated."""
+CANVAS_ROW = {
+    "course": COURSE, "item_uid": "canvas:5512", "name": "Essay",
+    "category_name": "Assignments", "grade_type": "Numeric",
+    "points": 17.0, "max_points": 20.0, "course_weight": 20.0,
+    "group_weight": 20.0,
+}
+
+
+def test_canvas_does_not_leave_its_old_row_behind_to_double_count(client):
+    """A row written before Phase B carries the join key in `notes`, and the
+    rewire has to find it there.
+
+    Two things go wrong if it does not. It keeps its own weight beside the
+    component the mark now maps onto, so the scheme is marked out of twice
+    what it should be -- the bug the rewire exists to fix, surviving the fix.
+    And `notes` is a field the student reads and edits on their own grade
+    sheet, so they go on reading "canvas:5512" where a sentence belongs."""
     import app as nexora
     signup(client)
     with nexora.app.app_context():
@@ -709,20 +721,23 @@ def test_canvas_moves_its_join_key_off_the_note_the_student_reads(client):
             id=uuid4().hex, user_id=user.id, course_full=COURSE, name="Essay",
             weight=20, score=14.0, max_score=20.0, notes="canvas:5512"))
         nexora.db.session.commit()
-        nexora._import_canvas_grades(user, [{
-            "course": COURSE, "name": "Essay", "category": "Assignments",
-            "weight": 20, "score": 17.0, "max_score": 20.0, "uid": "canvas:5512",
-            "posted_at": datetime(2026, 11, 2, 18, 30)}])
+        nexora._import_canvas_grades(user, [dict(
+            CANVAS_ROW, posted_at=datetime(2026, 11, 2, 18, 30))])
+
         rows = nexora.GradeEntry.query.filter_by(user_id=user.id, course_full=COURSE).all()
-        assert len(rows) == 1, "the row was duplicated rather than matched"
-        assert rows[0].lms_uid == "canvas:5512"
-        assert rows[0].notes == ""
-        assert rows[0].score == 17.0
-        assert rows[0].source == "canvas"
-        assert rows[0].posted_at == datetime(2026, 11, 2, 18, 30)
+        assert "canvas:5512" not in {str(r.notes or "").strip() for r in rows}
+        assert sum(float(r.weight or 0) for r in rows) == pytest.approx(20.0), (
+            "the old per-assignment row kept its weight alongside the "
+            "component: %s" % sorted((r.name, r.weight) for r in rows))
+        marked = [r for r in rows if r.score is not None]
+        assert len(marked) == 1 and marked[0].score == pytest.approx(17.0)
+        assert marked[0].source == "canvas"
+        assert marked[0].posted_at == datetime(2026, 11, 2, 18, 30)
 
 
 def test_canvas_leaves_a_mark_the_student_insisted_on_alone(client):
+    """`manual` is the student having been asked and having kept their own
+    figure, so neither the cleanup nor the mark may touch that row."""
     import app as nexora
     signup(client)
     with nexora.app.app_context():
@@ -732,8 +747,31 @@ def test_canvas_leaves_a_mark_the_student_insisted_on_alone(client):
             weight=20, score=14.0, max_score=20.0, source="manual",
             lms_uid="canvas:5512"))
         nexora.db.session.commit()
-        nexora._import_canvas_grades(user, [{
-            "course": COURSE, "name": "Essay", "category": "Assignments",
-            "weight": 20, "score": 17.0, "max_score": 20.0, "uid": "canvas:5512"}])
-        row = nexora.GradeEntry.query.filter_by(user_id=user.id).first()
+        nexora._import_canvas_grades(user, [dict(CANVAS_ROW)])
+
+        row = nexora.GradeEntry.query.filter_by(
+            user_id=user.id, name="Essay").first()
+        assert row is not None, "a claimed row was deleted by the cleanup"
+        assert row.score == 14.0
+        assert row.source == "manual"
+
+
+def test_canvas_also_leaves_a_claimed_legacy_row_alone(client):
+    """The same row, keyed the old way. The `notes` lookup must not become a
+    back door around `manual` -- it is a wider net than the `lms_uid` one and
+    so needs the guard more, not less."""
+    import app as nexora
+    signup(client)
+    with nexora.app.app_context():
+        user = nexora.User.query.filter_by(email="grades@carleton.ca").first()
+        nexora.db.session.add(nexora.GradeEntry(
+            id=uuid4().hex, user_id=user.id, course_full=COURSE, name="Essay",
+            weight=20, score=14.0, max_score=20.0, source="manual",
+            notes="canvas:5512"))
+        nexora.db.session.commit()
+        nexora._import_canvas_grades(user, [dict(CANVAS_ROW)])
+
+        row = nexora.GradeEntry.query.filter_by(
+            user_id=user.id, name="Essay").first()
+        assert row is not None, "a claimed row was deleted by the cleanup"
         assert row.score == 14.0

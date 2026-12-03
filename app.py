@@ -10324,6 +10324,30 @@ def course_workspace(course_code):
     )
 
 
+# The two `GradeEntry.source` values that mean "an LMS wrote this row and may
+# rewrite it". '' is a mark nobody recorded the provenance of, and 'manual' is
+# the student having claimed it -- neither may be claimed again.
+_LMS_OWNED_SOURCES = ("brightspace", "canvas")
+
+
+def _same_mark(before, after):
+    """Is this the same mark, allowing for the round trip through the page?
+
+    A mark is stored rounded and comes back as text through `_parse_mark_entry`,
+    so an exact tuple comparison would call 16.0 and 16.000000001 a change and
+    quietly detach a synced row from its LMS on a save that altered nothing.
+    None is only equal to None: clearing a mark IS a change.
+    """
+    for old, new in zip(before, after):
+        if (old is None) != (new is None):
+            return False
+        if old is None:
+            continue
+        if abs(float(old) - float(new)) > 0.0001:
+            return False
+    return True
+
+
 def _parse_mark_entry(score_value, max_value=100, allow_bare_as_points=False):
     """Accept 15/20, 15 out of 20, 75%, or (for attendance-style counts only) a
     plain number counted against a separate maximum."""
@@ -10383,7 +10407,26 @@ def course_grades(course_code):
     if not row:
         row = GradeEntry(id=uuid4().hex, user_id=current_user.id, course_full=course)
         db.session.add(row)
+    # Who owns this row, decided BEFORE it is overwritten. A row an LMS wrote
+    # stays the LMS's until the student changes the MARK on it -- at which
+    # point it is theirs, and no later sync may put the old number back.
+    #
+    # Without this there was no way to keep your own figure on a row Canvas or
+    # Brightspace had created: `source` stayed 'canvas'/'brightspace', the
+    # next sync saw a value it did not write, and overwrote it in silence.
+    # Only the Brightspace conflict panel could set 'manual', and Canvas had
+    # no panel at all -- so on Canvas a hand-typed correction could not
+    # survive half an hour. Same family as every other bug in this file: the
+    # student's own work replaced by a machine without being asked.
+    #
+    # Only the SCORE claims it. Renaming a row or fixing its weight is
+    # bookkeeping about the scheme, not a statement about the mark, and the
+    # grade sheet autosaves -- so flipping on any touch would detach every
+    # synced row from its LMS the first time the page was opened.
+    was_mark = (row.score, row.max_score)
     row.name=name; row.weight=weight; row.score=score; row.max_score=max_score; row.category=str(data.get("category") or row.category or "assessment")[:80]
+    if row.source in _LMS_OWNED_SOURCES and not _same_mark(was_mark, (row.score, row.max_score)):
+        row.source = "manual"
     # Only touched when the caller says so, so saving a mark never silently
     # clears the flag and an older client cannot unset it by omission.
     if "missed" in data:
@@ -16986,13 +17029,22 @@ def canvas_sync(user, fetch_list=None, base_url=None):
 
 
 def _canvas_grade_rows(course, groups, weighted):
-    """Flatten Canvas assignment groups into the app's grade components.
+    """Flatten Canvas assignment groups into `_import_grades`' own row shape.
 
-    Canvas offers two shapes. Either the course weights its groups -- Assignments
-    20%, Midterm 30% -- in which case each assignment carries a slice of its
-    group's weight proportional to what it is out of. Or it does not, and the
-    final mark is simply total points earned over total points possible, which
+    Canvas offers two shapes. Either the course weights its groups --
+    Assignments 20%, Midterm 30% -- in which case each assignment carries a
+    slice of its group's weight proportional to what it is out of. Or it does
+    not, and the final mark is total points over total points possible, which
     is the same thing as every point carrying equal weight.
+
+    These are the same fields the Brightspace scrape produces, because they go
+    down the same road now: `_import_grades` stores them as `SyncedGrade`,
+    maps each one to a component, and `_apply_synced_grades` writes the marks.
+    Canvas used to write `GradeEntry` directly, which is why it had no
+    conflict panel, no remembered mappings and no posted-mark events -- and
+    why its marks double-counted against an outline. `course` and
+    `group_weight` ride along for the caller; `_import_grades` ignores what it
+    does not recognise.
     """
     rows = []
     for group in groups:
@@ -17032,71 +17084,163 @@ def _canvas_grade_rows(course, groups, weighted):
 
             rows.append({
                 "course": course,
+                "item_uid": f"canvas:{assignment.get('id')}",
                 "name": str(assignment.get("name") or "Assessment")[:255],
-                "category": category,
-                "weight": round(weight, 4),
-                "score": score,
-                "max_score": points or 100.0,
-                "uid": f"canvas:{assignment.get('id')}",
+                "category_name": category,
+                "grade_type": "Numeric",
+                "points": score,
+                "max_points": points or 100.0,
+                "course_weight": round(weight, 4),
                 "posted_at": posted,
+                # What the group is worth as a whole, so a course with no
+                # outline can still be given a scheme. Not the item's weight.
+                "group_weight": round(group_weight, 4) if weighted else round(pool, 4),
             })
     return rows
 
 
-def _import_canvas_grades(user, rows):
-    """Upsert grade components, without trampling anything typed by hand.
+def _canvas_seed_components(user_id, course, rows):
+    """Give a course with no scheme of its own one built from Canvas's groups.
 
-    A mark the student entered themselves is theirs. Canvas rewrites its own
-    rows and leaves everything else alone.
+    This is the half of the rewire that is NOT just "do what Brightspace
+    does". `_apply_synced_grades` writes a mark onto a component that already
+    exists, and a student who has never had an outline read has none -- so
+    sending Canvas down that road unchanged would have left their sheet empty,
+    which is a worse bug than the one being fixed.
 
-    The row is found by `lms_uid` now, not by `notes`. `notes` is a
-    255-character field the student reads and edits on their own grade sheet,
-    and a join key had no business living in it -- a student who cleared the
-    note detached the row from Canvas for ever, and a row carrying
-    "canvas:5512" where a sentence belongs is what they saw instead. The
-    legacy value is still looked up and MIGRATED onto `lms_uid` the first time
-    this touches a row, so nothing already imported is duplicated.
+    Canvas can answer this where Brightspace cannot: it states its weighting
+    outright, and `_grade_weights_are_consistent` exists precisely because
+    D2L's does not add up on twenty courses in twenty-eight. So the GROUP
+    becomes the component -- "Assignments 20%", not A1 5% and A2 15% -- and
+    the marks aggregate into it through the ordinary category tier, since
+    `_map_grade_item` already matches `category_name` against a component
+    name.
+
+    One component per group is also arithmetically identical to the row per
+    assignment this replaces, in both the weighted and the unweighted shape:
+    points over points inside the group, times the group's weight, is the same
+    number as each assignment carrying its own slice. Verified before it was
+    written, because changing what a grade adds up to is not something to
+    discover later.
+
+    **An outline is a scheme; a row the student typed is not.** The first cut
+    of this skipped seeding whenever the course had ANY component, and one
+    hand-typed "Participation" row was then enough to leave every Canvas mark
+    unmapped and the sheet empty -- found by asking what the existing
+    typed-mark test actually asserted, which was only that the typed row
+    survived.
+
+    So an outline with components stops it dead: that scheme is authoritative,
+    and adding a group it does not mention would inflate the weights all over
+    again, which is the bug this function exists beside. Without one, Canvas
+    seeds the groups that are not already on the sheet, and leaves the
+    student's own rows exactly as they are. An unmatched group on a course
+    that HAS an outline is not lost either -- it sits in the conflict panel
+    as unmapped, which is the whole point of Canvas now having one.
     """
-    counts = {"added": 0, "updated": 0, "unchanged": 0}
-    for row in rows[:400]:
-        existing = GradeEntry.query.filter_by(
-            user_id=user.id, course_full=row["course"], lms_uid=row["uid"]).first()
-        if not existing:
-            existing = GradeEntry.query.filter_by(
-                user_id=user.id, course_full=row["course"], notes=row["uid"]).first()
-            if existing:
-                existing.lms_uid = row["uid"]
-                existing.notes = ""
-        if existing:
-            # The student was asked which mark they wanted and said theirs.
-            # Same rule the Brightspace path follows in _apply_synced_grades.
-            if existing.source == "manual":
-                counts["unchanged"] += 1
-                continue
-            unchanged = (existing.weight == row["weight"] and existing.score == row["score"]
-                         and existing.max_score == row["max_score"] and existing.name == row["name"]
-                         and existing.source == "canvas")
-            if unchanged:
-                counts["unchanged"] += 1
-                continue
-            existing.name = row["name"]
-            existing.weight = row["weight"]
-            existing.score = row["score"]
-            existing.max_score = row["max_score"]
-            existing.category = row["category"]
-            existing.source = "canvas"
-            existing.posted_at = row.get("posted_at") or existing.posted_at
-            existing.updated_at = datetime.utcnow()
-            counts["updated"] += 1
+    profile = CourseOutlineProfile.query.filter_by(
+        user_id=user_id, course_full=course).first()
+    try:
+        analysis = json.loads(profile.grading_json or "{}") if profile else {}
+    except Exception:                                            # noqa: BLE001
+        analysis = {}
+    if analysis.get("input_components") or analysis.get("components"):
+        return 0
+    catalogue, _analysis = _component_catalogue(user_id, course)
+    seen = {_grade_key(c["name"]) for c in catalogue}
+    seen.discard("")
+    added = 0
+    for row in rows:
+        name = str(row.get("category_name") or "").strip()
+        if not name or _grade_key(name) in seen:
             continue
+        seen.add(_grade_key(name))
+        added += 1
         db.session.add(GradeEntry(
-            id=uuid4().hex, user_id=user.id, course_full=row["course"],
-            name=row["name"], weight=row["weight"], score=row["score"],
-            max_score=row["max_score"], category=row["category"],
-            source="canvas", lms_uid=row["uid"], posted_at=row.get("posted_at"),
-        ))
-        counts["added"] += 1
-    db.session.commit()
+            id=uuid4().hex, user_id=user_id, course_full=course,
+            name=name[:255], weight=float(row.get("group_weight") or 0),
+            score=None, max_score=100.0, category="assessment",
+            # Deliberately NOT 'canvas': the component is a scheme, not a
+            # mark, and `_apply_synced_grades` must stay free to write the
+            # mark onto it. Ownership of the SCORE is decided there.
+            source=""))
+    if added:
+        db.session.commit()
+    return added
+
+
+def _canvas_clear_legacy_rows(user_id, course, rows):
+    """Remove the per-assignment rows the OLD Canvas importer wrote.
+
+    Before the rewire Canvas created one `GradeEntry` per assignment, keyed on
+    `lms_uid`. Those rows carry weight, so left in place beside the components
+    the marks now land on they would keep double-counting -- the very bug this
+    change exists to fix, surviving the fix for everyone who had already
+    synced.
+
+    Only rows Nexora itself wrote are touched, and the `lms_uid` must be one
+    of the assignment ids in the payload being imported right now. A row the
+    student has claimed reads `manual` and is left alone, which is the
+    `sync_state='dismissed'` rule -- a decision they made is not undone by a
+    later sync. This is undoing our own edit, the
+    `_d2l_repair_assignment_href` reasoning.
+
+    **The legacy key lived in `notes`**, and that row has to be found too.
+    Before Phase B the Canvas importer wrote the join key into `notes`, a
+    255-character field the student reads and edits on their own grade sheet.
+    Phase B moved it to `lms_uid` and migrated it on contact; this rewrite
+    briefly dropped that, and a row keyed only in `notes` would then have been
+    invisible here -- so it would have kept its weight beside the component
+    the mark now lands on and gone on double-counting, which is the one thing
+    this function exists to stop. It would also have gone on showing
+    "canvas:5512" where a sentence belongs, for ever.
+
+    `notes` holding one of OUR uids is itself the provenance record: nothing
+    but Nexora's own Canvas importer ever wrote that string. So a blank
+    `source` beside it is the "old enough that nobody recorded it" case rather
+    than the "typed" one, and the row is ours to remove. `manual` is still
+    excluded, because that is the student having insisted.
+    """
+    uids = {str(r.get("item_uid") or "") for r in rows}
+    uids.discard("")
+    if not uids:
+        return 0
+    stale = []
+    for row in GradeEntry.query.filter_by(user_id=user_id, course_full=course).all():
+        if row.source == "canvas" and str(row.lms_uid or "") in uids:
+            stale.append(row)
+        elif row.source in ("", "canvas") and str(row.notes or "").strip() in uids:
+            stale.append(row)
+    for row in stale:
+        db.session.delete(row)
+    if stale:
+        db.session.commit()
+    return len(stale)
+
+
+def _import_canvas_grades(user, rows):
+    """Canvas marks, down the same road Brightspace marks take.
+
+    One `_import_grades` call per course, because that function is the thing
+    that knows about mapping, conflicts, remembered choices and the
+    posted-mark event, and a second copy of all of it for the other LMS is how
+    two sibling paths come to disagree about the same payload. `origin` was
+    already a parameter; it only ever had one caller.
+    """
+    counts = {"added": 0, "updated": 0, "unchanged": 0, "items": 0,
+              "applied": 0, "conflicts": 0, "unmapped": 0, "announced": 0,
+              "seeded": 0, "legacy_cleared": 0}
+    by_course = {}
+    for row in rows[:_SYNCED_GRADE_MAX]:
+        by_course.setdefault(row.get("course") or "OTHER", []).append(row)
+    for course, course_rows in by_course.items():
+        # Order matters. The legacy rows are cleared BEFORE the catalogue is
+        # read, or a course whose only components are the old per-assignment
+        # rows would look like it already had a scheme and never be seeded.
+        counts["legacy_cleared"] += _canvas_clear_legacy_rows(user.id, course, course_rows)
+        counts["seeded"] += _canvas_seed_components(user.id, course, course_rows)
+        for key, value in _import_grades(user, course, "canvas", course_rows).items():
+            counts[key] = counts.get(key, 0) + value
     return counts
 
 

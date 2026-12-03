@@ -2531,7 +2531,7 @@ reshaping a plan nobody asked to reshape), only while it is still REACHABLE
 also failing is caught by `_at_risk_courses` anyway), and only on a gap worth
 acting on.
 
-## Marks arriving from Brightspace, without overwriting the student's
+## Marks arriving from the LMS, without overwriting the student's
 
 `SyncedGrade`, `_import_grades`, `_apply_synced_grades`, and the panel on the
 grade calculator. The extension sends the three D2L grades endpoints as they
@@ -2568,7 +2568,16 @@ is why they are not asked again; `_evaluate_pass_rules` once more, where
 255-character field the student reads and edits on their own grade sheet: a
 student who cleared the note detached the row from Canvas for ever, and until
 then they were reading `canvas:5512` where a sentence belongs. `lms_uid` is
-the key now, and the legacy value is migrated rather than duplicated.
+the key now.
+
+Phase B migrated the legacy value onto `lms_uid` on contact. Since the Canvas
+rewire that row is **removed** instead, by `_canvas_clear_legacy_rows`, because
+it is one of the per-assignment rows that now double-count -- migrating its key
+would keep its weight. `notes` holding one of Nexora's own uids is itself the
+provenance record, which is how a blank `source` on such a row is read as "too
+old to have recorded it" rather than as "typed"; `manual` is still excluded,
+and there is a test for that on both the `lms_uid` and the `notes` road, since
+the `notes` lookup is the wider net.
 
 **Only the two routes where the student just said so may clear a mark.**
 Declining an item releases the row it fed -- safe, because the row is one
@@ -2644,6 +2653,84 @@ what counts and they have read it.
 **Never read the final calculated grade.** 404 on 34 of 39 courses, and where
 it answers it returned 0/110 for a course with marks in it.
 `_compute_official_result` keeps computing it.
+
+### Canvas takes the same road, and used to take its own
+
+`_import_canvas_grades` wrote `GradeEntry` rows **directly**, matching only on
+`lms_uid`. So everything in this section existed for Brightspace and for
+Brightspace alone: no `SyncedGrade`, so no conflict could be recorded; no
+mapping tiers, so nothing was ever many-to-one; no `_STUDENT_DECIDED_MAP`, so
+a choice the student made was undone by the next page load; and no posted-mark
+event, which is Phase C.
+
+**And matching on `lms_uid` alone double-counted every weight.** Canvas
+publishes one row per ASSIGNMENT, so a student whose outline says
+"Assignments 20%" and "Final Exam 80%" ended up with those two components
+**plus** A1, A2 and Final, each carrying weight of its own. Reproduced before
+it was fixed: the scheme totalled **240 instead of 100**, and every figure
+divided by it. Same family as the bonus-weight bug, arriving through the other
+LMS -- more than one number for one student.
+
+Canvas now calls `_import_grades(user, course, "canvas", rows)` and inherits
+all of it. `_canvas_grade_rows` emits that function's own row shape, and the
+category is the **assignment group**, which is how "Assignments 20%" meets A1
+and A2. Three things the rewire needed:
+
+- **A Canvas student may have no outline at all**, and `_import_grades` maps
+  onto a catalogue of components rather than creating them.
+  `_canvas_seed_components` seeds one row per assignment group -- but **never
+  when an outline has components**, because the outline is what decides the
+  scheme and seeding beside it is the double-count again. The first cut seeded
+  only when the catalogue was EMPTY, which meant one hand-typed row blocked
+  seeding entirely and left a Canvas student with no marks at all; the
+  existing test passed because it only asserted the typed row survived. It
+  seeds groups not already on the sheet.
+- **The seeded rows carry `source=""`**, not `"canvas"`. A component is a
+  scheme, not a mark, and `_import_grades` fills a scored row of its own
+  accord -- labelling the empty component as Canvas-owned would be claiming a
+  mark nobody has posted.
+- **The rows the old path wrote are cleared first.**
+  `_canvas_clear_legacy_rows` deletes `source="canvas"` rows whose `lms_uid`
+  is in the incoming payload, so an existing Canvas student's per-assignment
+  rows give way to the mapped ones. It runs BEFORE the catalogue is read, or
+  the seeder would map onto what is about to be deleted, and it never touches
+  `manual` -- the student's own corrections outlive the rewire.
+
+### A mark you typed over a synced one is YOURS
+
+`_LMS_OWNED_SOURCES` and `_same_mark`, in the `course_grades` POST. The hole
+was open on both sides and nothing closed it: `source` stayed `brightspace` or
+`canvas` after a hand edit, so the next sync saw a value it had not written
+and put its own back **without asking**. Only the Brightspace conflict panel
+could ever set `manual`, and it is reached from one place.
+
+It was worse on Canvas, which has no conflict panel at all and refreshes when
+the student opens a page -- so a typed correction there could not survive half
+an hour, and nothing would ever have said so.
+
+An edit that changes the MARK claims the row. Three distinctions it has to
+keep, each pinned on both LMSs:
+
+- **A rename or a weight edit is bookkeeping, not a mark.** The grade sheet
+  autosaves, so a rule that fired on any touch would detach every synced row
+  from its LMS the first time the page was opened.
+- **Clearing a mark claims it too.** "I did not get that" is a statement about
+  the mark, and a sync putting the number back is the same overwrite by
+  another road.
+- **A row nobody synced is not relabelled.** A hand-entered row is already the
+  student's; marking it `manual` would claim they had been ASKED and declined.
+  `_evaluate_pass_rules` once more.
+
+**The tests were confirmed to have teeth**: with the claim rule disabled,
+eight fail -- four per LMS, symmetrically -- while the two asserting the rule
+does NOT fire still pass, which is the direction they exist to pin.
+
+`_same_mark` compares to 0.0001 and treats `None` as equal only to `None`, so
+an unmarked row re-saved unchanged is not a claim. **The mark posts as
+`"36/40"`**, which is what caught a test of mine out: written with a bare 36,
+`_parse_mark_entry` read it as 36% and the row really HAD changed, so the rule
+fired correctly and the fixture was wrong. The same trap that once stored 4
+out of 20 as 4%.
 
 ## The two LMS integrations
 

@@ -275,17 +275,19 @@ def test_group_weight_is_split_by_what_each_piece_is_out_of():
     """A1 out of 10 and A2 out of 30 share the group's 20%: 5 and 15."""
     from app import _canvas_grade_rows
     rows = {r["name"]: r for r in _canvas_grade_rows("SYSC2004", WEIGHTED_GROUPS, weighted=True)}
-    assert rows["A1"]["weight"] == pytest.approx(5.0)
-    assert rows["A2"]["weight"] == pytest.approx(15.0)
-    assert rows["Final"]["weight"] == pytest.approx(80.0)
-    assert sum(r["weight"] for r in rows.values()) == pytest.approx(100.0)
+    # `course_weight`, in `_import_grades`' own row shape -- these rows go
+    # down the same road the Brightspace scrape does now.
+    assert rows["A1"]["course_weight"] == pytest.approx(5.0)
+    assert rows["A2"]["course_weight"] == pytest.approx(15.0)
+    assert rows["Final"]["course_weight"] == pytest.approx(80.0)
+    assert sum(r["course_weight"] for r in rows.values()) == pytest.approx(100.0)
 
 
 def test_scores_and_totals_come_across_verbatim():
     from app import _canvas_grade_rows
     rows = {r["name"]: r for r in _canvas_grade_rows("SYSC2004", WEIGHTED_GROUPS, weighted=True)}
-    assert rows["A1"]["score"] == 9 and rows["A1"]["max_score"] == 10
-    assert rows["A2"]["score"] == 24 and rows["A2"]["max_score"] == 30
+    assert rows["A1"]["points"] == 9 and rows["A1"]["max_points"] == 10
+    assert rows["A2"]["points"] == 24 and rows["A2"]["max_points"] == 30
 
 
 def test_unmarked_work_has_no_score_rather_than_a_zero():
@@ -293,7 +295,7 @@ def test_unmarked_work_has_no_score_rather_than_a_zero():
     tell a student they are failing a final they have not sat."""
     from app import _canvas_grade_rows
     rows = {r["name"]: r for r in _canvas_grade_rows("SYSC2004", WEIGHTED_GROUPS, weighted=True)}
-    assert rows["Final"]["score"] is None
+    assert rows["Final"]["points"] is None
 
 
 def test_an_unweighted_course_falls_back_to_points():
@@ -301,9 +303,9 @@ def test_an_unweighted_course_falls_back_to_points():
     every point carrying equal weight."""
     from app import _canvas_grade_rows
     rows = {r["name"]: r for r in _canvas_grade_rows("SYSC2004", WEIGHTED_GROUPS, weighted=False)}
-    assert rows["A1"]["weight"] == pytest.approx(10)
-    assert rows["A2"]["weight"] == pytest.approx(30)
-    assert rows["Final"]["weight"] == pytest.approx(100)
+    assert rows["A1"]["course_weight"] == pytest.approx(10)
+    assert rows["A2"]["course_weight"] == pytest.approx(30)
+    assert rows["Final"]["course_weight"] == pytest.approx(100)
 
 
 def test_a_group_of_zero_point_work_cannot_divide_by_zero():
@@ -311,7 +313,7 @@ def test_a_group_of_zero_point_work_cannot_divide_by_zero():
     groups = [{"name": "Surveys", "group_weight": 10, "assignments": [
         {"id": 9, "name": "Survey", "points_possible": 0, "submission": None}]}]
     rows = _canvas_grade_rows("SYSC2004", groups, weighted=True)
-    assert rows[0]["weight"] == 0.0
+    assert rows[0]["course_weight"] == 0.0
 
 
 def test_grades_reach_the_database_and_survive_a_resync(canvas_client, monkeypatch):
@@ -326,15 +328,149 @@ def test_grades_reach_the_database_and_survive_a_resync(canvas_client, monkeypat
 
     canvas_client.post("/api/canvas/sync")
     with nexora.app.app_context():
+        # One component per assignment GROUP. This account has no outline, so
+        # the scheme is seeded from what Canvas states -- which it can do and
+        # Brightspace cannot, because D2L's own weights add up on eight real
+        # courses out of twenty-eight.
         rows = nexora.GradeEntry.query.filter_by(course_full="SYSC2004").all()
-        assert len(rows) == 3
+        assert len(rows) == 2, sorted(r.name for r in rows)
         by_name = {r.name: r for r in rows}
-        assert by_name["A1"].score == 9
-        assert by_name["Final"].score is None
+        assert by_name["Assignments"].score == pytest.approx(33)   # 9/10 + 24/30
+        assert by_name["Final Exam"].score is None
+        # And the raw items are kept, so nothing about what arrived is lost.
+        assert nexora.SyncedGrade.query.filter_by(course_full="SYSC2004").count() == 3
 
     canvas_client.post("/api/canvas/sync")
     with nexora.app.app_context():
-        assert nexora.GradeEntry.query.filter_by(course_full="SYSC2004").count() == 3
+        assert nexora.GradeEntry.query.filter_by(course_full="SYSC2004").count() == 2
+        assert nexora.SyncedGrade.query.filter_by(course_full="SYSC2004").count() == 3
+
+
+OUTLINE_SCHEME = {
+    "confirmed": True,
+    "total_weight": 100,
+    "pass_mark": 50,
+    "components": [
+        {"name": "Assignments", "weight": 20, "category": "assignment"},
+        {"name": "Final Exam", "weight": 80, "category": "exam"},
+    ],
+}
+
+
+def seed_confirmed_outline(nexora, course="SYSC2004"):
+    """The ordinary state of a Canvas student who has had their outline read:
+    a confirmed scheme of two components, and no marks typed yet."""
+    import json as _json
+    from uuid import uuid4
+    with nexora.app.app_context():
+        user = nexora.User.query.first()
+        nexora.db.session.add(nexora.CourseOutlineProfile(
+            id=uuid4().hex, user_id=user.id, course_full=course,
+            grading_json=_json.dumps(OUTLINE_SCHEME), pass_mark=50))
+        for comp in OUTLINE_SCHEME["components"]:
+            nexora.db.session.add(nexora.GradeEntry(
+                id=uuid4().hex, user_id=user.id, course_full=course,
+                name=comp["name"], weight=comp["weight"],
+                category=comp["category"], score=None, max_score=100))
+        nexora.db.session.commit()
+        return user.id
+
+
+def test_canvas_marks_do_not_double_count_against_an_outline(canvas_client, monkeypatch):
+    """The bug this rewire exists to fix.
+
+    Canvas published one row per ASSIGNMENT and matched only on `lms_uid`, so
+    a student whose outline says "Assignments 20%" and "Final Exam 80%" got
+    those two components PLUS A1, A2 and Final, every one of them carrying
+    weight. The scheme is then marked out of 200 rather than 100 and every
+    figure computed from it is wrong -- which is the same family as the
+    bonus-weight bug, arriving through the other LMS.
+
+    Brightspace never had this: the mapping is many-to-one on purpose, because
+    an outline names a GROUP and the LMS holds its numbered instances.
+    """
+    import app as nexora
+    user_id = seed_confirmed_outline(nexora)
+
+    fixture = dict(CANVAS_FIXTURE)
+    fixture["courses/101/assignment_groups"] = WEIGHTED_GROUPS
+    monkeypatch.setattr(nexora, "_canvas_list",
+                        lambda base, token, path, params=None: fixture.get(path, []))
+    canvas_client.post("/api/canvas/sync")
+
+    with nexora.app.app_context():
+        rows = nexora.GradeEntry.query.filter_by(course_full="SYSC2004").all()
+        total = sum(float(r.weight or 0) for r in rows)
+        assert total == pytest.approx(100.0), (
+            "the outline's scheme totals 100; Canvas must map into it, not add "
+            "a second weighted copy alongside it. Got %.1f from: %s"
+            % (total, sorted((r.name, r.weight) for r in rows)))
+        assert len(rows) == 2, sorted(r.name for r in rows)
+
+
+def test_canvas_marks_land_on_the_outlines_own_components(canvas_client, monkeypatch):
+    """Aggregated points over points, the rule the Brightspace path follows:
+    A1 is 9/10 and A2 is 24/30, so "Assignments" is 33/40."""
+    import app as nexora
+    seed_confirmed_outline(nexora)
+
+    fixture = dict(CANVAS_FIXTURE)
+    fixture["courses/101/assignment_groups"] = WEIGHTED_GROUPS
+    monkeypatch.setattr(nexora, "_canvas_list",
+                        lambda base, token, path, params=None: fixture.get(path, []))
+    canvas_client.post("/api/canvas/sync")
+
+    with nexora.app.app_context():
+        by_name = {r.name: r for r in
+                   nexora.GradeEntry.query.filter_by(course_full="SYSC2004").all()}
+        assert by_name["Assignments"].score == pytest.approx(33)
+        assert by_name["Assignments"].max_score == pytest.approx(40)
+        assert by_name["Assignments"].source == "canvas"
+        # Unmarked work is not a zero, the same rule as everywhere else.
+        assert by_name["Final Exam"].score is None
+
+
+def test_canvas_now_records_what_arrived_so_it_can_be_shown(canvas_client, monkeypatch):
+    """Going through `_import_grades` is what gives Canvas the conflict panel,
+    the remembered mappings and the posted-mark events -- all of which read
+    `SyncedGrade`, and none of which existed on the Canvas path before."""
+    import app as nexora
+    seed_confirmed_outline(nexora)
+
+    fixture = dict(CANVAS_FIXTURE)
+    fixture["courses/101/assignment_groups"] = WEIGHTED_GROUPS
+    monkeypatch.setattr(nexora, "_canvas_list",
+                        lambda base, token, path, params=None: fixture.get(path, []))
+    canvas_client.post("/api/canvas/sync")
+
+    with nexora.app.app_context():
+        rows = nexora.SyncedGrade.query.filter_by(course_full="SYSC2004").all()
+        assert {r.name for r in rows} == {"A1", "A2", "Final"}
+        assert {r.origin for r in rows} == {"canvas"}
+        assert {r.mapped_to for r in rows if r.name.startswith("A")} == {"Assignments"}
+
+
+def test_a_posted_canvas_mark_announces_itself(canvas_client, monkeypatch):
+    """Phase C's event, which the Canvas path could not reach at all."""
+    import app as nexora
+    seed_confirmed_outline(nexora)
+
+    fixture = dict(CANVAS_FIXTURE)
+    fixture["courses/101/assignment_groups"] = WEIGHTED_GROUPS
+    monkeypatch.setattr(nexora, "_canvas_list",
+                        lambda base, token, path, params=None: fixture.get(path, []))
+    canvas_client.post("/api/canvas/sync")
+
+    with nexora.app.app_context():
+        events = nexora.AcademicUpdate.query.filter_by(
+            update_type="grade_posted").all()
+        assert len(events) == 1, [e.title for e in events]
+        assert "Assignments" in events[0].title
+    # And a second sync of the same marks says nothing more.
+    canvas_client.post("/api/canvas/sync")
+    with nexora.app.app_context():
+        assert nexora.AcademicUpdate.query.filter_by(
+            update_type="grade_posted").count() == 1
 
 
 def test_a_mark_the_student_typed_is_never_overwritten(canvas_client, monkeypatch):
@@ -360,6 +496,112 @@ def test_a_mark_the_student_typed_is_never_overwritten(canvas_client, monkeypatc
     with nexora.app.app_context():
         mine = nexora.GradeEntry.query.filter_by(name="Participation (mine)").first()
         assert mine is not None and mine.score == 100
+
+
+# --------------------------------------------------------------------------
+# A mark you typed over a synced one is YOURS, on this side too
+#
+# The hole was open on both sides, and WORSE here: Brightspace at least has a
+# conflict panel that can set `source='manual'`, and Canvas has no panel at
+# all. So a student who corrected a Canvas mark by hand could have it silently
+# replaced by the next page load, because the refresh rides on opening a page.
+# --------------------------------------------------------------------------
+
+def canvas_sync(canvas_client, monkeypatch, groups=None):
+    import app as nexora
+    fixture = dict(CANVAS_FIXTURE)
+    fixture["courses/101/assignment_groups"] = groups or WEIGHTED_GROUPS
+    monkeypatch.setattr(nexora, "_canvas_list",
+                        lambda base, token, path, params=None: fixture.get(path, []))
+    return canvas_client.post("/api/canvas/sync")
+
+
+def assignments_row(nexora):
+    with nexora.app.app_context():
+        return nexora.GradeEntry.query.filter_by(
+            course_full="SYSC2004", name="Assignments").first()
+
+
+def test_editing_a_canvas_mark_makes_it_yours(canvas_client, monkeypatch):
+    import app as nexora
+    seed_confirmed_outline(nexora)
+    canvas_sync(canvas_client, monkeypatch)
+    row = assignments_row(nexora)
+    assert row.source == "canvas"
+
+    # The mark posts as "36/40", not as a bare 36 -- a bare number is read as
+    # a percentage by `_parse_mark_entry`.
+    canvas_client.post("/api/course/SYSC2004/grades",
+                       json={"id": row.id, "name": "Assignments", "weight": 20,
+                             "score": "36/40", "max_score": 40})
+    assert assignments_row(nexora).source == "manual"
+
+
+def test_a_canvas_sync_never_puts_its_own_number_back_over_yours(canvas_client, monkeypatch):
+    """The failure this prevents, and on Canvas it needs no sync button: the
+    student corrects a mark and the next page they open restores Canvas's."""
+    import app as nexora
+    seed_confirmed_outline(nexora)
+    canvas_sync(canvas_client, monkeypatch)
+    row = assignments_row(nexora)
+    canvas_client.post("/api/course/SYSC2004/grades",
+                       json={"id": row.id, "name": "Assignments", "weight": 20,
+                             "score": "36/40", "max_score": 40})
+
+    canvas_sync(canvas_client, monkeypatch)             # Canvas insists: 33/40
+    after = assignments_row(nexora)
+    assert after.score == pytest.approx(36), "the student's own mark was overwritten"
+    assert after.source == "manual"
+
+
+def test_the_canvas_conflict_is_recorded_rather_than_settled_silently(canvas_client, monkeypatch):
+    """Keeping their figure is not the end of it. Canvas has no conflict panel
+    yet, and `SyncedGrade.conflict` is what one will be built from -- the
+    disagreement has to be ON FILE before it can ever be shown."""
+    import app as nexora
+    seed_confirmed_outline(nexora)
+    canvas_sync(canvas_client, monkeypatch)
+    row = assignments_row(nexora)
+    canvas_client.post("/api/course/SYSC2004/grades",
+                       json={"id": row.id, "name": "Assignments", "weight": 20,
+                             "score": "36/40", "max_score": 40})
+    canvas_sync(canvas_client, monkeypatch)
+
+    with nexora.app.app_context():
+        flags = {r.conflict for r in nexora.SyncedGrade.query.filter_by(
+            course_full="SYSC2004").all()}
+    assert "kept_mine" in flags
+
+
+def test_renaming_a_canvas_row_does_not_claim_it(canvas_client, monkeypatch):
+    """The grade sheet autosaves, so if any touch claimed the row, every Canvas
+    mark would detach from Canvas the first time the page was opened."""
+    import app as nexora
+    seed_confirmed_outline(nexora)
+    canvas_sync(canvas_client, monkeypatch)
+    row = assignments_row(nexora)
+    canvas_client.post("/api/course/SYSC2004/grades",
+                       json={"id": row.id, "name": "Assignments", "weight": 22,
+                             "score": "33/40", "max_score": 40})
+    after = assignments_row(nexora)
+    assert after.source == "canvas", "a weight edit is bookkeeping, not a mark"
+    assert after.weight == 22
+
+
+def test_clearing_a_canvas_mark_claims_it_too(canvas_client, monkeypatch):
+    """"I did not get that" is a statement about the mark, and a sync putting
+    the number back is the same overwrite by another road."""
+    import app as nexora
+    seed_confirmed_outline(nexora)
+    canvas_sync(canvas_client, monkeypatch)
+    row = assignments_row(nexora)
+    canvas_client.post("/api/course/SYSC2004/grades",
+                       json={"id": row.id, "name": "Assignments", "weight": 20,
+                             "score": "", "max_score": 40})
+    assert assignments_row(nexora).source == "manual"
+
+    canvas_sync(canvas_client, monkeypatch)
+    assert assignments_row(nexora).score is None
 
 
 # --------------------------------------------------------------------------
@@ -629,10 +871,15 @@ def test_a_session_import_lands_exactly_like_a_token_import(client):
 
         assert nexora.AcademicUpdate.query.filter_by(update_type="announcement").count() == 1
 
-        # the grade weighting is the same arithmetic, not a second copy
+        # the grade weighting is the same arithmetic, not a second copy.
+        # With no outline on this account the scheme is seeded from Canvas's
+        # own groups, so the component is the GROUP -- "Assignments 20%", not
+        # A1 5% and A2 15%, which is the same number by a shorter road.
         grades = {g.name: g for g in nexora.GradeEntry.query.all()}
-        assert grades["A1"].weight == pytest.approx(5.0)
-        assert grades["Final"].score is None
+        assert grades["Assignments"].weight == pytest.approx(20.0)
+        assert grades["Assignments"].score == pytest.approx(33)
+        assert grades["Assignments"].max_score == pytest.approx(40)
+        assert grades["Final Exam"].score is None
 
 
 def test_a_session_import_needs_no_stored_token(client):

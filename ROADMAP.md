@@ -278,6 +278,24 @@ sections below do not say:
    later push notifications". They are ordinary `AcademicUpdate` rows, which
    is what every consumer already reads -- a delivery channel is the reminder
    dispatcher's problem and is still blocked on SMTP.
+
+   **Phase D, unplanned: Canvas was on its own road.** Asked whether Canvas
+   grade sync worked the same way, and it did not -- `_import_canvas_grades`
+   wrote `GradeEntry` directly, so none of Phase B or C reached a Canvas
+   student: no conflicts, no mapping tiers, no remembered choices, no posted-
+   mark events. It also **double-counted every weight**, reproduced at 240
+   instead of 100, because Canvas publishes one row per assignment and an
+   outline names a group. It goes through `_import_grades` with origin
+   `canvas` now. Two things found building it:
+
+   - **a hole on both sides**, and nobody had noticed it in Phase B: a hand
+     edit left `source` as the LMS's, so the next sync restored the LMS's
+     number without asking. Worse on Canvas, which has no conflict panel and
+     refreshes on a page load. The claim rule is in the save route, so it
+     covers both; eight tests fail without it, four per LMS.
+   - **"seed only when the catalogue is empty" was my own bug**, and the
+     existing test passed anyway because it asserted the wrong thing: one
+     hand-typed row would have left a Canvas student with no marks at all.
 4. **Job system** — heartbeat, 3-attempt cap, idempotency, startup requeue, env flag off
 5. **Ask Nexora ordering** + study blocks and timetable on the Calendar
 6. **Export + archive** — transient storage, expiring link is the policy
