@@ -1014,8 +1014,79 @@ class GradeEntry(db.Model):
     # a grade that assumes the student skips it. Only this flag opens one.
     missed = db.Column(db.Boolean, default=False)
     notes = db.Column(db.String(255), default="")
+    # Where this mark came from, and it decides who may write it.
+    #   ''            typed, or old enough that nobody recorded it
+    #   'manual'      the student was shown a conflict and chose their own mark
+    #   'brightspace' / 'canvas'   the LMS owns the row and may rewrite it
+    # The sync may fill a row whose source is '' only while it has no score; a
+    # typed mark with a score is a conflict and is never silently replaced.
+    source = db.Column(db.String(20), default="")
+    # Which LMS item(s) fed it. `notes` carried this for Canvas, which is a
+    # 255-character field the student reads -- a join key has no business
+    # living there, and the legacy value is migrated onto this column by the
+    # first sync that touches the row.
+    lms_uid = db.Column(db.String(255), default="", index=True)
+    # When the LMS said the mark was posted. Brightspace never populates
+    # ReleasedDate -- 0 of 482 values measured -- so this is LastModified.
+    posted_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class SyncedGrade(db.Model):
+    """One grade item as the LMS states it, kept beside the student's sheet.
+
+    It is a second table rather than more columns on `GradeEntry` because the
+    two are not the same thing and the mapping between them is many-to-one: an
+    outline says "Labs 6%" and Brightspace has Lab 1 to Lab 12. Keeping the
+    raw rows is what makes the three hard parts possible at all --
+
+    - a conflict can be SHOWN ("Brightspace says 16/20, you typed 18/20")
+      rather than settled by whichever side wrote last;
+    - a mapping the student confirmed survives every later sync;
+    - Brightspace's own weights can be compared against the outline's without
+      either one overwriting the other.
+
+    Rows are only ever upserted. A grade item that disappears from Brightspace
+    leaves its row behind, because deleting it would remove a mark the student
+    can still see in the LMS.
+    """
+    id = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    course_full = db.Column(db.String(40), default="OTHER", index=True)
+    origin = db.Column(db.String(20), default="brightspace")
+    item_uid = db.Column(db.String(255), default="", index=True)
+    # D2L's AssociatedTool.ToolItemId -- the dropbox `db` or quiz `qi` id that
+    # Nexora already stores on the deadline it scraped. Present on 278 of 556
+    # items measured, and where it is there is no name matching to get wrong.
+    tool_item_id = db.Column(db.String(40), default="")
+    task_uid = db.Column(db.String(255), default="")
+    name = db.Column(db.String(255), default="")
+    category_name = db.Column(db.String(120), default="")
+    grade_type = db.Column(db.String(20), default="Numeric")
+    points = db.Column(db.Float, nullable=True)
+    max_points = db.Column(db.Float, nullable=True)
+    displayed = db.Column(db.String(80), default="")
+    is_bonus = db.Column(db.Boolean, default=False)
+    excluded = db.Column(db.Boolean, default=False)
+    # As the LMS gave it. For Brightspace this is CATEGORY-relative: a 0.5%
+    # lab reads 8.333 because it is one of twelve inside a category weighted
+    # 6. Reading it as a course weight is 16x wrong.
+    lms_weight = db.Column(db.Float, nullable=True)
+    # The course weight, derived from the category -- or None where it cannot
+    # be derived honestly. No weight is better than a wrong one.
+    course_weight = db.Column(db.Float, nullable=True)
+    drop_lowest = db.Column(db.Integer, default=0)
+    posted_at = db.Column(db.DateTime, nullable=True)
+    comments = db.Column(db.Text, default="")
+    # The component on the student's sheet this feeds, and how that was
+    # decided: 'id' | 'name' | 'category' | 'student' | 'none' | 'skip'.
+    mapped_to = db.Column(db.String(255), default="")
+    map_source = db.Column(db.String(20), default="none")
+    # '' | 'typed' (a hand-entered mark is in the way) | 'kept_mine' (the
+    # student was asked and chose their own) | 'other_lms'
+    conflict = db.Column(db.String(20), default="")
+    seen_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class CourseOutlineProfile(db.Model):
@@ -1379,6 +1450,15 @@ def ensure_schema_columns():
         "grade_entry": {
             "notes": "VARCHAR(255) DEFAULT ''",
             "missed": "BOOLEAN DEFAULT FALSE",
+            # Provenance. Without these three lines EVERY query against
+            # GradeEntry raises UndefinedColumn on Postgres -- the grade
+            # calculator, the dashboard cards, the planner's at-risk check --
+            # while SQLite carries on locally, which is exactly how that
+            # reaches production unnoticed. `source` defaults to '' so every
+            # row already in the database reads as typed, which is what it is.
+            "source": "VARCHAR(20) DEFAULT ''",
+            "lms_uid": "VARCHAR(255) DEFAULT ''",
+            "posted_at": "TIMESTAMP NULL",
         },
         "course_outline_profile": {
             "study_brief_json": "TEXT DEFAULT ''",
@@ -13665,6 +13745,124 @@ def sync_course_content():
                                  "recorded; try again from the extension."}), 500
 
 
+@app.route("/api/sync/grades", methods=["POST"])
+def sync_grades():
+    """The three D2L grades endpoints, as the extension read them.
+
+    It sends what Brightspace returned and nothing else -- every line that
+    interprets a grades payload lives on the server, once, the same rule the
+    Canvas path follows. So a correction to the category-weight arithmetic or
+    to the mapping tiers reaches every student on the next page load rather
+    than waiting on a Web Store review.
+    """
+    user = _extension_user_from_request()
+    if not user:
+        return jsonify({"error": "Invalid or missing extension token."}), 401
+    access = _entitlement(user)
+    if not access["active"]:
+        return jsonify({"error": access["message"], "subscription_required": True}), 402
+
+    payload = request.get_json(silent=True) or {}
+    course = _normalize_course_code(payload.get("course") or "")
+    if not course or course == "OTHER":
+        # Unlike content, a grade with no course cannot be filed under OTHER
+        # and sorted out later: it would join to no outline, no component and
+        # no scheme, so it is a mark nothing can ever read.
+        return jsonify({"error": "A course code is required."}), 400
+    definitions = payload.get("definitions") or []
+    values = payload.get("values") or []
+    categories = payload.get("categories") or []
+    for name, value in (("definitions", definitions), ("values", values),
+                        ("categories", categories)):
+        if not isinstance(value, list):
+            return jsonify({"error": "%s must be a list." % name}), 400
+
+    try:
+        rows = _brightspace_grade_rows(definitions, values, categories)
+        counts = _import_grades(user, course, "brightspace", rows)
+    except Exception as exc:                                     # noqa: BLE001
+        db.session.rollback()
+        app.logger.exception("Grade sync failed for user %s course %s: %s",
+                             user.id, course, exc)
+        return jsonify({"error": "Nexora could not store these grades."}), 500
+    return jsonify({"ok": True, "course": course, **counts})
+
+
+@app.route("/api/course/<course_code>/synced-grades", methods=["GET"])
+@login_required
+def synced_grades(course_code):
+    return jsonify(_synced_grade_panel(current_user.id, _normalize_course_code(course_code)))
+
+
+@app.route("/api/course/<course_code>/synced-grades/map", methods=["POST"])
+@login_required
+def map_synced_grade(course_code):
+    """File a grade item the mapping tiers could not place -- once.
+
+    `map_source = 'student'` is what makes it stick: every later sync
+    recomputes the automatic tiers and leaves this one alone. Being asked the
+    same question every half hour is not a feature.
+    """
+    course = _normalize_course_code(course_code)
+    data = request.get_json(silent=True) or {}
+    row = SyncedGrade.query.filter_by(user_id=current_user.id, course_full=course,
+                                      item_uid=str(data.get("item_uid") or "")).first()
+    if not row:
+        return jsonify({"error": "That grade item is not on file."}), 404
+    wanted = str(data.get("component") or "").strip()
+    if not wanted:
+        # "This is not part of my scheme." Remembered rather than re-asked,
+        # and reversible: picking a component later overwrites it.
+        row.mapped_to = ""
+        row.map_source = "skip"
+    else:
+        catalogue, _analysis = _component_catalogue(current_user.id, course)
+        match = next((c["name"] for c in catalogue
+                      if _grade_key(c["name"]) == _grade_key(wanted)), "")
+        if not match:
+            return jsonify({"error": "There is no component called that on this course."}), 400
+        row.mapped_to = match[:255]
+        row.map_source = "student"
+    db.session.commit()
+    _apply_synced_grades(current_user.id, course, row.origin or "brightspace",
+                         release=True)
+    return jsonify({"ok": True, **_synced_grade_panel(current_user.id, course)})
+
+
+@app.route("/api/course/<course_code>/synced-grades/resolve", methods=["POST"])
+@login_required
+def resolve_synced_grade(course_code):
+    """The student choosing between their own mark and the LMS's.
+
+    Two answers, and they are not symmetrical. "Use Brightspace" hands the row
+    over and it tracks the LMS from now on. "Keep mine" sets
+    `source = 'manual'`, which is the student having been ASKED and having
+    said no -- different from the '' that means nobody ever recorded where the
+    mark came from, and the reason the question is not put to them again on
+    the next sync.
+    """
+    course = _normalize_course_code(course_code)
+    data = request.get_json(silent=True) or {}
+    component = str(data.get("component") or "").strip()
+    choice = str(data.get("choice") or "").strip().lower()
+    if choice not in ("lms", "mine"):
+        return jsonify({"error": "Choose the Brightspace mark or your own."}), 400
+    rows = (GradeEntry.query.filter_by(user_id=current_user.id, course_full=course)
+            .all())
+    entry = next((r for r in rows if _grade_key(r.name) == _grade_key(component)), None)
+    if not entry:
+        return jsonify({"error": "That component is not on this course."}), 404
+    origin = "brightspace"
+    for row in SyncedGrade.query.filter_by(user_id=current_user.id, course_full=course).all():
+        if _grade_key(row.mapped_to) == _grade_key(component):
+            origin = row.origin or origin
+    entry.source = origin if choice == "lms" else "manual"
+    entry.updated_at = datetime.utcnow()
+    db.session.commit()
+    _apply_synced_grades(current_user.id, course, origin, release=True)
+    return jsonify({"ok": True, **_synced_grade_panel(current_user.id, course)})
+
+
 def _adopt_reported_timezone(user, name):
     """Take a timezone a synced client reported, if the account has none.
 
@@ -14151,6 +14349,675 @@ def _import_content(user, payload):
         result["partial_courses"] = {c: {"had": h, "received": g}
                                      for c, (h, g) in partial_courses.items()}
     return result
+
+
+# ------------------------------------------------------------- grade sync
+#
+# What the LMS says a student scored, mapped onto the components their
+# OUTLINE states, with a mark they typed themselves never silently replaced.
+#
+# Every rule here comes out of docs/BRIGHTSPACE_GRADES_AUDIT_V1.md, measured
+# against 39 real Carleton courses and 556 grade items rather than read out of
+# D2L's documentation. The four findings that shape it are cited at the lines
+# that depend on them.
+
+# How far from 100 a weight total may sit and still be called arithmetic.
+_GRADE_WEIGHT_TOLERANCE = 5.0
+# How far apart Brightspace and the outline may sit before it is worth saying.
+# Tighter than the tolerance above because this one is about two statements of
+# the same number, not about a sum of many.
+_GRADE_MISMATCH_TOLERANCE = 2.0
+_SYNCED_GRADE_MAX = 600
+
+# A mapping the STUDENT settled, which the sync must leave alone. Both of
+# these are answers they gave -- "this is my Labs component" and "this is not
+# part of my scheme at all" -- and overwriting either one means asking the
+# same question again on the next sync. The `sync_state='dismissed'` rule: a
+# decision the student made must not be undone by the next import.
+_STUDENT_DECIDED_MAP = ("student", "skip")
+
+# A grade item whose type is not a number. `PassFail` has points and a
+# percentage of it is meaningless; `Text` has no points at all. Measured:
+# Numeric 486, PassFail 37, Text 28, Formula 5.
+_DISPLAY_ONLY_GRADES = {"text", "passfail", "pass/fail"}
+
+
+def _lms_float(value):
+    """A float, or None. An LMS sends "", null and absent for the same fact."""
+    if value is None or value == "":
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if out == out else None                 # NaN is not a mark
+
+
+def _lms_instant(value):
+    """An LMS timestamp as a naive UTC datetime, the way every column here
+    stores one. See "A stored timestamp is UTC; a displayed one is the
+    student's clock" -- this is the storing half."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None) if value.tzinfo is None else \
+            value.astimezone(timezone.utc).replace(tzinfo=None)
+    if isinstance(value, (int, float)):
+        try:
+            return datetime.utcfromtimestamp(float(value) / 1000.0)
+        except (ValueError, OSError, OverflowError):
+            return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        return stamp
+    return stamp.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _derive_course_weights(items, categories):
+    """Turn Brightspace's category-relative item weights into course weights.
+
+    Audit finding 2. SYSC2004A's "Lab 1" carries `Weight: 8.333` and is worth
+    **0.5% of the course**: the Labs category is weighted 6, and 8.333 is this
+    lab's share *inside* that category. Reading `Weight` as a course weight is
+    16x wrong on every lab in that course.
+
+        course weight = category.Weight x (item.Weight / item weights in it)
+
+    **The audit wrote that divisor as 100 and that was wrong.** It is right
+    only where a category's item weights happen to sum to 100, which is the
+    shape SYSC2004A has and is not the general one. Driving the API again
+    (ECOR1032B, Fall 2025) found "Pre-lab Quizzes" weighted 10 holding ten
+    items each weighted **1** -- an inner sum of 10. Normalising by 100 gives
+    every quiz 0.1% instead of 1%, and the "is this sane" gate the audit
+    proposed would have thrown away a course whose weights are perfectly
+    clear. Normalising by the real sum is correct whatever the sum is, which
+    is also how D2L's own interface presents weights within a category: with
+    the fix ECOR1032B's twenty-six items derive to exactly **100.00**, where
+    the audit's arithmetic read 102 and refused to compare.
+
+    `WeightedDenominator`, which the student's grade values also carry, was
+    checked as a shortcut and is NOT the course weight: on that same course it
+    reads 11.111 for a 1% quiz -- 100/9, the item's share of its category
+    AFTER the dropped quiz -- and the column sums to 367 across the course.
+
+    What still cannot be derived is a category with no weight of its own: a
+    points-based grade book (ECOR1034D has three such categories over sixteen
+    items) states nothing in percent, so this records **no** weight rather
+    than inventing one. A wrong weight is worse than an absent one -- the
+    outline's weight is what the calculator uses either way, so the only
+    thing a derived weight is ever used for is deciding whether to tell the
+    student the two sources disagree, and a made-up number there would have
+    Nexora arguing with an outline on evidence it does not have.
+
+    An uncategorised item's `Weight` is already course-level and is taken as
+    given; `CategoryId` is **0**, not null, for those. 13 of 28 courses have
+    no categories at all.
+    """
+    meta = {}
+    for cat in categories or []:
+        if not isinstance(cat, dict):
+            continue
+        cid = str(cat.get("Id") or cat.get("CategoryId") or "")
+        if not cid:
+            continue
+        meta[cid] = {
+            "name": str(cat.get("Name") or "")[:120],
+            "weight": _lms_float(cat.get("Weight")),
+            "drop": int(_lms_float(cat.get("NumberOfLowestToDrop")) or 0),
+            "excluded": bool(cat.get("ExcludeFromFinalGrade")),
+        }
+
+    inner = {}
+    for item in items:
+        cid = item.get("category_id") or ""
+        if not cid or item.get("lms_weight") is None:
+            continue
+        # A bonus item is additive, so it is not part of the share the
+        # category's weight is divided into. The same reasoning as
+        # `_check_total` excluding bonus weight from a scheme total.
+        if item.get("is_bonus"):
+            continue
+        inner[cid] = inner.get(cid, 0.0) + float(item["lms_weight"])
+
+    for item in items:
+        cid = item.get("category_id") or ""
+        cat = meta.get(cid)
+        if not cid or not cat:
+            # Uncategorised: Brightspace states this one at course level.
+            item["course_weight"] = item.get("lms_weight")
+            continue
+        item["category_name"] = cat["name"] or item.get("category_name") or ""
+        item["drop_lowest"] = cat["drop"]
+        if cat["excluded"]:
+            item["excluded"] = True
+        share = inner.get(cid) or 0.0
+        own = item.get("lms_weight")
+        if cat["weight"] is None or own is None or share <= 0:
+            item["course_weight"] = None
+            continue
+        item["course_weight"] = round(float(cat["weight"]) * (float(own) / share), 4)
+    return items
+
+
+def _brightspace_grade_rows(definitions, values, categories):
+    """The raw D2L grades payload, normalised. The extension is transport only.
+
+    Three endpoints, all of which answered 200 on 39 of 39 courses:
+    `grades/` (definitions), `grades/values/myGradeValues/` (the student's
+    marks) and `grades/categories/`. Deliberately NOT
+    `grades/final/values/myGradeValue` -- audit finding 4: it 404s on 34 of 39
+    courses and where it answers it is wrong, returning 0/110 for a course
+    with marks in it. Nexora keeps computing the grade itself through
+    `_compute_official_result`.
+    """
+    by_id = {}
+    for value in values or []:
+        if not isinstance(value, dict):
+            continue
+        key = str(value.get("GradeObjectIdentifier") or value.get("GradeObjectId")
+                  or value.get("Id") or "")
+        if key:
+            by_id[key] = value
+
+    rows = []
+    for item in definitions or []:
+        if not isinstance(item, dict):
+            continue
+        gid = str(item.get("Id") or item.get("GradeObjectIdentifier") or "")
+        if not gid:
+            continue
+        value = by_id.get(gid) or {}
+        tool = item.get("AssociatedTool") if isinstance(item.get("AssociatedTool"), dict) else {}
+        # `ReleasedDate` is the obvious field for "when did the student see
+        # this" and it is empty on every single one of the 482 values
+        # measured, in every course. `LastModified` is always set. It is the
+        # last EDIT rather than the release, so a regrade moves it -- which
+        # for "what has changed since we last looked" is what we want anyway.
+        posted = _lms_instant(value.get("LastModified") or value.get("ReleasedDate"))
+        rows.append({
+            "item_uid": "bs:%s" % gid,
+            "tool_item_id": str(tool.get("ToolItemId") or "")[:40],
+            "name": str(item.get("Name") or item.get("ShortName") or "Grade item")[:255],
+            "category_id": str(item.get("CategoryId") or "") if item.get("CategoryId") is not None else "",
+            "category_name": "",
+            "grade_type": str(item.get("GradeType") or "Numeric")[:20],
+            "points": _lms_float(value.get("PointsNumerator")),
+            "max_points": _lms_float(value.get("PointsDenominator")) or _lms_float(item.get("MaxPoints")),
+            "displayed": str(value.get("DisplayedGrade") or "")[:80],
+            "is_bonus": bool(item.get("IsBonus")),
+            "excluded": bool(item.get("ExcludeFromFinalGradeCalculation")),
+            "lms_weight": _lms_float(item.get("Weight")),
+            "course_weight": None,
+            "drop_lowest": 0,
+            "posted_at": posted,
+            "comments": _html_to_text_safe(value.get("Comments")),
+        })
+    return _derive_course_weights(rows, categories)
+
+
+def _html_to_text_safe(value):
+    """D2L wraps a comment as {Text, Html}; take the text and keep it short."""
+    if isinstance(value, dict):
+        value = value.get("Text") or value.get("Html") or ""
+    text = re.sub(r"<[^>]+>", " ", str(value or ""))
+    return re.sub(r"\s+", " ", text).strip()[:1000]
+
+
+_D2L_TOOL_ID_IN_URL = re.compile(r"[?&](?:db|qi)=(\d+)", re.I)
+
+
+def _tool_item_index(user_id, course):
+    """{D2L tool item id -> (source_uid, title)} out of what is already stored.
+
+    Audit finding 1, and the most valuable thing in the audit: a grade item's
+    `AssociatedTool.ToolItemId` is the same id Nexora already holds inside the
+    link it scraped. The grade item "Lab 9" carries `ToolItemId: 304803`, and
+    Nexora's deadline for Lab 09 links to
+    `folder_submit_files.d2l?db=304803`. 278 of 556 items resolve this way,
+    with no name matching and nothing asked of the student.
+
+    What the id settles is WHICH PIECE OF WORK the mark belongs to, not which
+    outline component it counts toward -- the component is still a name
+    question. So this is worth having for two separate reasons: the task is
+    what Phase C will name in "Lab 9 posted: 18/20", and the task's own title
+    is usually cleaner than the grade item's.
+    """
+    index = {}
+    for row in Task.query.filter_by(user_id=user_id, course_full=course).all():
+        found = _D2L_TOOL_ID_IN_URL.search(str(row.source_link or ""))
+        if found:
+            index.setdefault(found.group(1), (str(row.source_uid or ""), str(row.title or "")))
+    for row in CourseContent.query.filter_by(user_id=user_id, course_full=course).all():
+        found = _D2L_TOOL_ID_IN_URL.search(str(row.source_url or ""))
+        if found:
+            index.setdefault(found.group(1), (str(row.source_uid or ""), str(row.title or "")))
+    return index
+
+
+def _component_catalogue(user_id, course):
+    """The components a mark can be filed under, and what each is worth.
+
+    The student's own sheet first, then anything the outline states that has
+    no row yet -- a scheme can be confirmed before a single mark is entered,
+    and a synced mark is allowed to be the thing that creates the row.
+    """
+    out = []
+    seen = set()
+    rows = (GradeEntry.query.filter_by(user_id=user_id, course_full=course)
+            .order_by(GradeEntry.created_at.asc()).all())
+    for row in rows:
+        key = _grade_key(row.name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append({"name": str(row.name or ""), "weight": float(row.weight or 0),
+                    "category": str(row.category or "assessment"), "row": row})
+    profile = CourseOutlineProfile.query.filter_by(user_id=user_id, course_full=course).first()
+    try:
+        analysis = json.loads(profile.grading_json or "{}") if profile else {}
+    except Exception:                                            # noqa: BLE001
+        analysis = {}
+    for comp in (analysis.get("input_components") or analysis.get("components") or []):
+        if not isinstance(comp, dict):
+            continue
+        name = str(comp.get("name") or comp.get("source") or "")
+        key = _grade_key(name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append({"name": name, "weight": float(_lms_float(comp.get("weight")) or 0),
+                    "category": str(comp.get("category") or "assessment"), "row": None})
+    return out, analysis
+
+
+def _map_grade_item(row, catalogue, tool_index):
+    """Which component on the student's sheet a grade item feeds.
+
+    The order the roadmap asks for, with the audit's free exact tier in front:
+
+      id        the tool item id matches a deadline Nexora scraped, and that
+                deadline's own title is matched to a component
+      name      the grade item's name, through `_assessment_stem` -- so
+                "Unit 2 Test" finds "Unit tests"
+      category  its Brightspace category, which is how an outline's "Labs 6%"
+                meets Lab 1 through Lab 12
+      none      nothing matched, and the student is asked once
+
+    A mapping the student gave is never revisited; see `_import_grades`.
+    """
+    table = {c["name"]: c["name"] for c in catalogue}
+    task_uid = ""
+    tool_title = ""
+    if row.get("tool_item_id"):
+        found = tool_index.get(str(row["tool_item_id"]))
+        if found:
+            task_uid, tool_title = found
+    for candidate, how in ((tool_title, "id"), (row.get("name"), "name"),
+                           (row.get("category_name"), "category")):
+        if not candidate:
+            continue
+        hit = _match_assessment(str(candidate), table)
+        if hit:
+            return hit, how, task_uid
+    return "", "none", task_uid
+
+
+def _grade_is_display_only(row):
+    """A mark that has no percentage in it, and must never be given one.
+
+    `Text` has no points at all; `PassFail` has points and a percentage of
+    them means nothing. `DisplayedGrade` is what there is to show, the same
+    way an unmarked row is not a zero.
+    """
+    kind = str(getattr(row, "grade_type", "") or "").strip().lower()
+    if kind in _DISPLAY_ONLY_GRADES:
+        return True
+    return not (_lms_float(getattr(row, "max_points", None)) or 0) > 0
+
+
+def _import_grades(user, course, origin, rows):
+    """Upsert what the LMS said, re-map what has not been settled, then apply.
+
+    Rows are only ever upserted and never deleted: see `SyncedGrade`. The
+    mapping is recomputed on every sync EXCEPT where the student settled it,
+    which is `_STUDENT_DECIDED_MAP` and includes "not part of my scheme". An
+    answer they were asked for once has to survive, or being asked again every
+    half hour is the feature. Caught by the test, not by reading: the first
+    version preserved only a component they picked, so declining an item was
+    undone by the very next sync.
+    """
+    counts = {"items": 0, "added": 0, "updated": 0, "unchanged": 0}
+    if not rows:
+        return counts
+    catalogue, _analysis = _component_catalogue(user.id, course)
+    tool_index = _tool_item_index(user.id, course)
+    existing = {str(r.item_uid): r
+                for r in SyncedGrade.query.filter_by(user_id=user.id, course_full=course).all()}
+
+    for row in rows[:_SYNCED_GRADE_MAX]:
+        counts["items"] += 1
+        uid = str(row.get("item_uid") or "")
+        if not uid:
+            continue
+        stored = existing.get(uid)
+        fresh = stored is None
+        if fresh:
+            stored = SyncedGrade(id=uuid4().hex, user_id=user.id,
+                                 course_full=course, origin=origin, item_uid=uid[:255])
+            db.session.add(stored)
+            existing[uid] = stored
+        before = (stored.points, stored.max_points, stored.displayed, stored.name,
+                  stored.course_weight, stored.excluded)
+        stored.origin = origin
+        stored.tool_item_id = str(row.get("tool_item_id") or "")[:40]
+        stored.name = str(row.get("name") or "")[:255]
+        stored.category_name = str(row.get("category_name") or "")[:120]
+        stored.grade_type = str(row.get("grade_type") or "Numeric")[:20]
+        stored.points = _lms_float(row.get("points"))
+        stored.max_points = _lms_float(row.get("max_points"))
+        stored.displayed = str(row.get("displayed") or "")[:80]
+        stored.is_bonus = bool(row.get("is_bonus"))
+        stored.excluded = bool(row.get("excluded"))
+        stored.lms_weight = _lms_float(row.get("lms_weight"))
+        stored.course_weight = _lms_float(row.get("course_weight"))
+        stored.drop_lowest = int(row.get("drop_lowest") or 0)
+        stored.posted_at = row.get("posted_at") or stored.posted_at
+        stored.comments = str(row.get("comments") or "")[:1000]
+        stored.seen_at = datetime.utcnow()
+        if stored.map_source not in _STUDENT_DECIDED_MAP:
+            mapped, how, task_uid = _map_grade_item(row, catalogue, tool_index)
+            stored.mapped_to = mapped[:255]
+            stored.map_source = how
+            stored.task_uid = (task_uid or stored.task_uid or "")[:255]
+        elif row.get("tool_item_id") and not stored.task_uid:
+            found = tool_index.get(str(row["tool_item_id"]))
+            if found:
+                stored.task_uid = found[0][:255]
+        if fresh:
+            counts["added"] += 1
+        elif before != (stored.points, stored.max_points, stored.displayed, stored.name,
+                        stored.course_weight, stored.excluded):
+            counts["updated"] += 1
+        else:
+            counts["unchanged"] += 1
+    db.session.commit()
+    counts.update(_apply_synced_grades(user.id, course, origin))
+    return counts
+
+
+def _apply_synced_grades(user_id, course, origin="brightspace", release=False):
+    """Write the mapped marks onto the student's sheet, and nothing else.
+
+    The ownership rule, which is the whole point of the phase: a mark the
+    student typed is theirs. `GradeEntry.source` decides who may write a row,
+    and a typed mark with a score in it is a CONFLICT -- recorded, surfaced,
+    and left exactly as it was until the student says which one they want.
+    Resolving it by writing last is how two screens come to disagree about a
+    grade, one click further upstream.
+
+    `release` clears a mark this sync put on a row that nothing feeds any
+    more, and it is passed ONLY by the two routes where the student has just
+    said so -- declining an item, or handing a row back. Clearing is safe
+    there because the row is one Nexora itself wrote, so this is undoing our
+    own edit, which is the `_d2l_repair_assignment_href` reasoning.
+
+    **The periodic sync must never do it.** `myGradeValues` can fail while the
+    definitions succeed -- which the extension deliberately still reports,
+    because a grade book with no marks in it yet is the normal state in
+    September -- and a sync that cleared on absence would erase a whole
+    course's marks on one bad request. "Nothing arrived" and "it is not mine
+    any more" are different facts.
+    """
+    rows = SyncedGrade.query.filter_by(user_id=user_id, course_full=course).all()
+    if not rows:
+        return {"applied": 0, "conflicts": 0, "unmapped": 0}
+    catalogue, _analysis = _component_catalogue(user_id, course)
+    by_name = {_grade_key(c["name"]): c for c in catalogue}
+
+    groups = {}
+    for row in rows:
+        row.conflict = ""
+        if not row.mapped_to or row.map_source == "skip":
+            continue
+        if _grade_is_display_only(row):
+            continue
+        # Brightspace saying an item does not count toward the grade is the
+        # one weight-related thing it says that does not rest on its own
+        # broken arithmetic -- it is a boolean, not a number. A practice quiz
+        # folded into a "Quizzes" average would understate a real mark. A
+        # student who maps it by hand outranks that: the outline decides what
+        # counts, and they have read it.
+        if row.excluded and row.map_source != "student":
+            continue
+        groups.setdefault(_grade_key(row.mapped_to), []).append(row)
+
+    applied = 0
+    conflicts = 0
+    written = set()
+    for key, group in groups.items():
+        comp = by_name.get(key)
+        if not comp:
+            continue
+        marked = [r for r in group
+                  if r.points is not None and (_lms_float(r.max_points) or 0) > 0]
+        if not marked:
+            continue
+        entry = comp["row"]
+        # Ownership, before any arithmetic: there is no point computing a mark
+        # that may not be written.
+        if entry is not None:
+            if entry.source == "manual":
+                for r in group:
+                    r.conflict = "kept_mine"
+                continue
+            if entry.source not in ("", origin):
+                for r in group:
+                    r.conflict = "other_lms"
+                conflicts += 1
+                continue
+            if entry.source == "" and entry.score is not None:
+                for r in group:
+                    r.conflict = "typed"
+                conflicts += 1
+                continue
+
+        # A drop-lowest rule is only correct once every instance is marked.
+        # Dropping the lowest of the three labs that have happened, out of
+        # twelve, flatters a grade the student is about to be judged on --
+        # and dropping nothing at the end understates it. `NumberOfLowestToDrop`
+        # is real data on 12 of the categories measured, so this is not a
+        # hypothetical.
+        drop = max((int(r.drop_lowest or 0) for r in group), default=0)
+        counted = marked
+        if drop and len(marked) == len(group) and len(marked) > drop:
+            counted = sorted(marked, key=lambda r: float(r.points) / float(r.max_points))[drop:]
+        earned = sum(float(r.points) for r in counted)
+        out_of = sum(float(r.max_points) for r in counted)
+        if out_of <= 0:
+            continue
+        posted = [r.posted_at for r in counted if r.posted_at]
+        uids = ",".join(sorted(str(r.item_uid) for r in counted))
+
+        if entry is None:
+            entry = GradeEntry(id=uuid4().hex, user_id=user_id, course_full=course,
+                               name=str(comp["name"])[:255], weight=float(comp["weight"] or 0),
+                               category=str(comp["category"] or "assessment")[:80])
+            db.session.add(entry)
+            comp["row"] = entry
+        # The weight is NEVER taken from the LMS. The outline is the source of
+        # truth for what a component is worth; see _grade_weight_disagreements
+        # for the only thing a synced weight is used for.
+        entry.score = round(earned, 4)
+        entry.max_score = round(out_of, 4)
+        entry.source = origin
+        entry.lms_uid = uids[:255]
+        if posted:
+            entry.posted_at = max(posted)
+        entry.updated_at = datetime.utcnow()
+        applied += 1
+        written.add(key)
+
+    if release:
+        for comp in catalogue:
+            entry = comp["row"]
+            if entry is None or entry.source != origin:
+                continue
+            if _grade_key(comp["name"]) in written:
+                continue
+            entry.score = None
+            entry.lms_uid = ""
+            entry.posted_at = None
+            # Back to unclaimed, not to 'manual': the student declined the
+            # LMS item, they did not state a mark of their own, and typing one
+            # later must not have to argue with a flag.
+            entry.source = ""
+            entry.updated_at = datetime.utcnow()
+
+    db.session.commit()
+    unmapped = sum(1 for r in rows
+                   if r.map_source == "none" and not _grade_is_display_only(r)
+                   and r.points is not None)
+    return {"applied": applied, "conflicts": conflicts, "unmapped": unmapped}
+
+
+def _grade_weights_are_consistent(rows):
+    """Is Brightspace's own arithmetic good enough to argue with an outline?
+
+    Audit finding 3, re-measured with the corrected derivation above. Summing
+    the course weight of every item it was willing to state, the 28 courses
+    that have grade items total
+
+        0 21 30 30 40 40 50 54 60 60 60 68 75 85 90
+        99.99 100 100 100 100 100 100 100 110 110 110 130 220
+
+    -- still only EIGHT within five points of 100. So "Brightspace weights the
+    midterm 25%, your outline says 20%" may only be said on a course where
+    Brightspace agrees with itself. On the other twenty it disagrees with
+    itself, and a flag firing there would cry wolf on three courses in four
+    until the student stopped reading any of them. `_evaluate_pass_rules`'
+    rule once more: "cannot say" is not "they disagree".
+
+    The total is summed over the weights `_derive_course_weights` was willing
+    to state, so a course whose categories could not be converted fails this
+    closed, which is the right direction.
+    """
+    total = 0.0
+    for row in rows:
+        if row.course_weight is None or row.is_bonus or row.excluded:
+            continue
+        total += float(row.course_weight)
+    return abs(total - 100.0) <= _GRADE_WEIGHT_TOLERANCE, round(total, 2)
+
+
+def _grade_weight_disagreements(rows, catalogue):
+    """Where the LMS and the outline state different weights for one thing.
+
+    Never resolved, only reported. Nexora picking one silently is the failure
+    this is here to prevent, and the outline is what the calculator uses.
+    """
+    sane, total = _grade_weights_are_consistent(rows)
+    if not sane:
+        return [], {"compared": False, "lms_total": total}
+    by_name = {_grade_key(c["name"]): c for c in catalogue}
+    summed = {}
+    for row in rows:
+        if row.course_weight is None or not row.mapped_to or row.map_source == "skip":
+            continue
+        key = _grade_key(row.mapped_to)
+        summed[key] = summed.get(key, 0.0) + float(row.course_weight)
+    out = []
+    for key, lms_weight in sorted(summed.items()):
+        comp = by_name.get(key)
+        if not comp or not comp["weight"]:
+            continue
+        if abs(lms_weight - float(comp["weight"])) <= _GRADE_MISMATCH_TOLERANCE:
+            continue
+        out.append({
+            "component": comp["name"],
+            "lms_weight": round(lms_weight, 2),
+            "outline_weight": round(float(comp["weight"]), 2),
+            "message": ("Brightspace weights %s at %s%%, your outline says %s%%. "
+                        "Nexora is using the outline." % (
+                            comp["name"], round(lms_weight, 2),
+                            round(float(comp["weight"]), 2))),
+        })
+    return out, {"compared": True, "lms_total": total}
+
+
+def _synced_grade_panel(user_id, course):
+    """Everything the page needs to show what arrived and what is unsettled."""
+    rows = (SyncedGrade.query.filter_by(user_id=user_id, course_full=course)
+            .order_by(SyncedGrade.category_name.asc(), SyncedGrade.name.asc()).all())
+    catalogue, _analysis = _component_catalogue(user_id, course)
+    disagreements, weight_meta = _grade_weight_disagreements(rows, catalogue)
+    zone = _user_zone(db.session.get(User, user_id))
+    items = []
+    for row in rows:
+        items.append({
+            "item_uid": row.item_uid,
+            "name": row.name,
+            "category": row.category_name,
+            "points": row.points,
+            "max_points": row.max_points,
+            "displayed": row.displayed or "",
+            "display_only": _grade_is_display_only(row),
+            "mapped_to": row.mapped_to or "",
+            "map_source": row.map_source or "none",
+            "conflict": row.conflict or "",
+            "is_bonus": bool(row.is_bonus),
+            "excluded": bool(row.excluded),
+            "course_weight": row.course_weight,
+            "posted": local_date_iso(row.posted_at, zone) if row.posted_at else "",
+            "comment": row.comments or "",
+            "link": content_href(_task_link_for_uid(user_id, row.task_uid), ""),
+        })
+    conflicts = []
+    for row in rows:
+        if row.conflict not in ("typed", "other_lms"):
+            continue
+        comp = next((c for c in catalogue if _grade_key(c["name"]) == _grade_key(row.mapped_to)), None)
+        entry = comp["row"] if comp else None
+        key = row.mapped_to
+        if any(c["component"] == key for c in conflicts):
+            continue
+        conflicts.append({
+            "component": key,
+            "mine": ("%s/%s" % (_trim_number(entry.score), _trim_number(entry.max_score))
+                     if entry is not None and entry.score is not None else ""),
+            "theirs": "%s/%s" % (_trim_number(row.points), _trim_number(row.max_points)),
+            "reason": row.conflict,
+        })
+    return {
+        "course": course,
+        "items": items,
+        "components": [c["name"] for c in catalogue],
+        "conflicts": conflicts,
+        "disagreements": disagreements,
+        "weights": weight_meta,
+        "synced": sum(1 for r in rows if r.mapped_to and not r.conflict),
+        "unmapped": sum(1 for r in items if r["map_source"] == "none" and not r["display_only"]),
+    }
+
+
+def _trim_number(value):
+    """16.0 reads as a typo on a grade sheet; 16 does not."""
+    number = _lms_float(value)
+    if number is None:
+        return ""
+    return str(int(number)) if abs(number - int(number)) < 1e-9 else ("%.2f" % number).rstrip("0")
+
+
+def _task_link_for_uid(user_id, task_uid):
+    if not task_uid:
+        return ""
+    row = Task.query.filter_by(user_id=user_id, source_uid=str(task_uid)).first()
+    return str(row.source_link or "") if row else ""
 
 
 @app.route("/api/updates")
@@ -15746,11 +16613,17 @@ def _canvas_grade_rows(course, groups, weighted):
             points = float(assignment.get("points_possible") or 0)
             submission = assignment.get("submission")
             score = None
-            if isinstance(submission, dict) and submission.get("score") is not None:
-                try:
-                    score = float(submission["score"])
-                except (TypeError, ValueError):
-                    score = None
+            posted = None
+            if isinstance(submission, dict):
+                if submission.get("score") is not None:
+                    try:
+                        score = float(submission["score"])
+                    except (TypeError, ValueError):
+                        score = None
+                # Canvas states this, unlike Brightspace, whose ReleasedDate
+                # was empty on all 482 values measured.
+                posted = _lms_instant(submission.get("posted_at")
+                                      or submission.get("graded_at"))
 
             if weighted and pool > 0:
                 weight = group_weight * (points / pool)
@@ -15767,6 +16640,7 @@ def _canvas_grade_rows(course, groups, weighted):
                 "score": score,
                 "max_score": points or 100.0,
                 "uid": f"canvas:{assignment.get('id')}",
+                "posted_at": posted,
             })
     return rows
 
@@ -15774,17 +16648,36 @@ def _canvas_grade_rows(course, groups, weighted):
 def _import_canvas_grades(user, rows):
     """Upsert grade components, without trampling anything typed by hand.
 
-    A mark the student entered themselves is theirs. Canvas overwrites its own
-    rows -- matched on the note carrying the Canvas assignment id -- and leaves
-    everything else alone.
+    A mark the student entered themselves is theirs. Canvas rewrites its own
+    rows and leaves everything else alone.
+
+    The row is found by `lms_uid` now, not by `notes`. `notes` is a
+    255-character field the student reads and edits on their own grade sheet,
+    and a join key had no business living in it -- a student who cleared the
+    note detached the row from Canvas for ever, and a row carrying
+    "canvas:5512" where a sentence belongs is what they saw instead. The
+    legacy value is still looked up and MIGRATED onto `lms_uid` the first time
+    this touches a row, so nothing already imported is duplicated.
     """
     counts = {"added": 0, "updated": 0, "unchanged": 0}
     for row in rows[:400]:
         existing = GradeEntry.query.filter_by(
-            user_id=user.id, course_full=row["course"], notes=row["uid"]).first()
+            user_id=user.id, course_full=row["course"], lms_uid=row["uid"]).first()
+        if not existing:
+            existing = GradeEntry.query.filter_by(
+                user_id=user.id, course_full=row["course"], notes=row["uid"]).first()
+            if existing:
+                existing.lms_uid = row["uid"]
+                existing.notes = ""
         if existing:
+            # The student was asked which mark they wanted and said theirs.
+            # Same rule the Brightspace path follows in _apply_synced_grades.
+            if existing.source == "manual":
+                counts["unchanged"] += 1
+                continue
             unchanged = (existing.weight == row["weight"] and existing.score == row["score"]
-                         and existing.max_score == row["max_score"] and existing.name == row["name"])
+                         and existing.max_score == row["max_score"] and existing.name == row["name"]
+                         and existing.source == "canvas")
             if unchanged:
                 counts["unchanged"] += 1
                 continue
@@ -15793,13 +16686,16 @@ def _import_canvas_grades(user, rows):
             existing.score = row["score"]
             existing.max_score = row["max_score"]
             existing.category = row["category"]
+            existing.source = "canvas"
+            existing.posted_at = row.get("posted_at") or existing.posted_at
             existing.updated_at = datetime.utcnow()
             counts["updated"] += 1
             continue
         db.session.add(GradeEntry(
             id=uuid4().hex, user_id=user.id, course_full=row["course"],
             name=row["name"], weight=row["weight"], score=row["score"],
-            max_score=row["max_score"], category=row["category"], notes=row["uid"],
+            max_score=row["max_score"], category=row["category"],
+            source="canvas", lms_uid=row["uid"], posted_at=row.get("posted_at"),
         ))
         counts["added"] += 1
     db.session.commit()

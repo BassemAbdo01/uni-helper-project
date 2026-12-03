@@ -40,7 +40,22 @@ def student(client):
 
 
 def in_days(n):
-    return (date.today() + timedelta(days=n)).isoformat()
+    """`n` days from the day the APP thinks it is, not the machine.
+
+    `date.today()` is this computer's local date, and every countdown on the
+    dashboard is measured from `_today_for_request()` -- the signed-in
+    student's own day, falling back to UTC. Those are the same date for most
+    of the day and different for the last few hours of every evening in
+    Eastern, so a fixture built on `date.today()` passes all afternoon and
+    fails after seven o'clock: "due today" computes to -1 and reads Overdue,
+    and "in eight days" computes to 7 and lands inside the week.
+
+    That is the bug this whole file exists to pin, arriving in the test
+    itself. The study-room tests already learned it -- "a test dates its
+    fixtures on the student's clock" -- and this is the same rule.
+    """
+    import app as nexora
+    return (nexora._today_for_request() + timedelta(days=n)).isoformat()
 
 
 def add(client, title, days, kind="due", course="SYSC2004"):

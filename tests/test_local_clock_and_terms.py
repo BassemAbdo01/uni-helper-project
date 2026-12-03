@@ -114,13 +114,26 @@ def test_a_course_with_deadlines_and_no_stated_term_is_not_filed_under_other(cli
     """The reported screen: BIOL1103 and SYSC2004A sitting under 'Other
     courses' while the page opened on Fall 2026 and showed neither."""
     import app as nexora
+    from datetime import timedelta
     from uuid import uuid4
+
+    # Anchored ahead of today. Written against literal October and November
+    # dates, this went off the week they passed: the dashboard stops carrying
+    # work more than seven days behind, so the courses simply vanished and
+    # the failure said nothing about terms. What it pins is that deadlines
+    # alone place a course in a term -- which week they fall in was never
+    # part of it, so the expected label is derived from the same dates
+    # rather than written down.
+    today = nexora._today_for_request()
+    dues = [(today + timedelta(days=3)).isoformat(),
+            (today + timedelta(days=17)).isoformat()]
+    expected_term = nexora._term_from_dates(dues)
 
     client.post("/signup", data={"name": "S", "email": "terms@carleton.ca",
                                  "password": PASSWORD})
     with nexora.app.app_context():
         user = nexora.User.query.filter_by(email="terms@carleton.ca").first()
-        for code, due in [("SYSC2004A", "2026-10-07"), ("BIOL1103", "2026-11-12")]:
+        for code, due in zip(("SYSC2004A", "BIOL1103"), dues):
             nexora.db.session.add(nexora.Task(
                 id=uuid4().hex, user_id=user.id,
                 group_id=nexora.make_group_id(code, "Assignment 1"),
@@ -131,7 +144,7 @@ def test_a_course_with_deadlines_and_no_stated_term_is_not_filed_under_other(cli
         nexora.db.session.commit()
 
     body = client.get("/dashboard").get_data(as_text=True)
-    assert "Fall 2026" in body
+    assert expected_term and expected_term in body
     assert "Other courses" not in body
 
 

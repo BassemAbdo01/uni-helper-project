@@ -62,7 +62,15 @@ function busy(on) { $('bar').className = on ? 'bar on' : 'bar'; $('go').disabled
 function reportLastSync(status) {
   const summary = status.syncStatus?.contentSummary;
   if (summary?.courses !== undefined) {
-    say(`${summary.courses} courses · ${summary.itemsFound || 0} items in Nexora`, 'good');
+    const parts = [`${summary.courses} courses`, `${summary.itemsFound || 0} items`];
+    // Marks arrive silently otherwise, and the two numbers worth seeing from
+    // here are the ones that mean something is waiting: a mark Nexora could
+    // not place, and a mark that disagrees with one the student typed. Both
+    // are settled on the grade calculator, not here.
+    if (summary.gradeItems) parts.push(`${summary.gradeItems} grade items`);
+    if (summary.gradesUnmapped) parts.push(`${summary.gradesUnmapped} to place`);
+    if (summary.gradeConflicts) parts.push(`${summary.gradeConflicts} to check`);
+    say(parts.join(' · ') + ' in Nexora', 'good');
   }
   if (status.syncStatus?.connectionExpired) {
     say('Your Brightspace session expired. Open Brightspace, sign in again, then sync.', 'bad');

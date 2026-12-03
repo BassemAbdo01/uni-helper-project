@@ -133,6 +133,31 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 .fixtable tr[data-state="removed"] td{text-decoration:line-through;opacity:.55}
 .fixtable tr[data-state="changed"] td,.fixtable tr[data-state="added"] td{font-weight:600}
 .fixtable .tag{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;opacity:.7;margin-left:8px}
+
+/* Marks that arrived from the LMS. A clash is the loudest thing here because
+   it is the only one where Nexora has stopped and is waiting: both numbers
+   are shown together, because the whole point is that the student compares
+   them rather than being handed a winner. */
+.clash{border:1px solid var(--red,#e06c6c);border-radius:10px;padding:10px 12px;margin:0 0 10px}
+.clash .who{display:flex;gap:18px;flex-wrap:wrap;margin:6px 0 10px;font-size:.9rem}
+.clash .who b{font-variant-numeric:tabular-nums}
+.clash .acts{display:flex;gap:8px;flex-wrap:wrap}
+.disagree{border-left:3px solid var(--line,#2a2a2a);padding:2px 0 2px 12px;margin:0 0 8px;font-size:.88rem}
+.mapr{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:7px 0;
+      border-bottom:1px solid var(--line,#2a2a2a);font-size:.9rem}
+.mapr:last-child{border-bottom:0}
+.mapr .nm{flex:1 1 180px;min-width:0}
+/* `.sub` is block inside the table below, and without the same rule here the
+   mark ran straight onto the end of the name: "Lecture Attendance19/22". */
+.mapr .sub{display:block;font-size:.78rem;opacity:.65}
+.mapr select{width:auto;min-width:170px}
+.synctable{width:100%;border-collapse:collapse;font-size:.88rem;margin-top:10px}
+.synctable td{padding:5px 8px;border-bottom:1px solid var(--line,#2a2a2a);vertical-align:top}
+.synctable td.n{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.synctable tr[data-state="clash"] td{color:var(--red,#e06c6c)}
+.synctable tr[data-state="skip"] td{opacity:.5}
+.synctable .sub{display:block;font-size:.78rem;opacity:.65}
+#syncAllWrap summary{cursor:pointer;font-size:.88rem;opacity:.8}
 .fixact{display:flex;gap:10px;margin-top:14px}
 /* Ask about this outline. Toggled with el.hidden, so nothing here may set
    display on a class -- see the #courseState note in CLAUDE.md. */
@@ -339,6 +364,23 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 
       <div class="note alert" id="statusAlert" role="status"></div>
     </div>
+</section>
+
+<section class="card" id="syncPanel" hidden>
+  <header>
+    <div><span class="k">From Brightspace</span><h2>Marks that arrived on their own</h2></div>
+    <span class="saved" id="syncCount"></span>
+  </header>
+  <div class="body">
+    <div id="syncConflicts"></div>
+    <div id="syncWeights"></div>
+    <div id="syncUnmapped"></div>
+    <details id="syncAllWrap">
+      <summary>Everything Brightspace sent</summary>
+      <table class="synctable" id="syncAll"></table>
+    </details>
+    <p class="note" id="syncStatus" hidden></p>
+  </div>
 </section>
 
 <section class="card" id="fixPanel" hidden>
@@ -613,6 +655,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 
     if (!course) {
       $('intakeTitle').textContent = 'Add the course outline';
+      $('syncPanel').hidden = true;
       render();
       applyStage();
       return;
@@ -644,6 +687,11 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     }
     applyStage();
     refreshOfficial();
+    /* Deliberately NOT awaited, and deliberately not inside applyStage():
+       the panel is about where marks came from, which is a different question
+       from whether there is a scheme to show, and it must not hold up the
+       numbers a student opened this page for. */
+    loadSynced();
   }
 
   const num = v => (v === '' || v == null ? null : Number(v));
@@ -1425,6 +1473,167 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       await loadCourse(course);
     } catch (e) { $('fixApply').disabled = false; fixSay(e.message, true); }
   };
+
+  /* ---------------------------------------------- marks from the LMS
+     Built with createElement and textContent throughout, never innerHTML: a
+     grade item's name is scraped text from the university, and this file's
+     `esc` is a String() stub rather than an escaper -- it is only ever used
+     with textContent, so it has never had to be one. Keeping that true. */
+
+  function syncSay(text, bad) {
+    const el = $('syncStatus');
+    el.textContent = text || '';
+    el.className = 'note' + (bad ? ' bad' : '');
+    el.hidden = !text;
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  async function syncPost(path, body) {
+    syncSay('Saving…');
+    try {
+      const r = await fetch(`/api/course/${encodeURIComponent(course)}/synced-grades/${path}`,
+                            {method:'POST', headers:{'Content-Type':'application/json'},
+                             body: JSON.stringify(body)});
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Nexora could not save that.');
+      syncSay('');
+      renderSync(d);
+      /* The marks on this page just changed, so every number above has to be
+         re-read from the server rather than patched here -- the one rule this
+         file exists to keep. */
+      await loadCourse(course);
+    } catch (e) { syncSay(e.message, true); }
+  }
+
+  function renderSync(data) {
+    const items = data.items || [];
+    $('syncPanel').hidden = !items.length;
+    if (!items.length) return;
+    const count = $('syncCount');
+    count.textContent = `${data.synced || 0} of ${items.length} on your sheet`;
+
+    /* 1. Clashes. Nothing was written and nothing will be until they choose. */
+    const clashes = $('syncConflicts');
+    clashes.replaceChildren();
+    for (const clash of (data.conflicts || [])) {
+      const box = el('div', 'clash');
+      box.appendChild(el('p', null,
+        clash.reason === 'other_lms'
+          ? `${clash.component} already comes from another connected LMS, so Brightspace has not touched it.`
+          : `You typed a mark for ${clash.component}, and Brightspace says something different. Nexora has not changed anything.`));
+      const who = el('div', 'who');
+      const mine = el('span', null, 'Yours: ');
+      mine.appendChild(el('b', null, clash.mine || '—'));
+      const theirs = el('span', null, 'Brightspace: ');
+      theirs.appendChild(el('b', null, clash.theirs || '—'));
+      who.append(mine, theirs);
+      box.appendChild(who);
+      if (clash.reason !== 'other_lms') {
+        const acts = el('div', 'acts');
+        const useLms = el('button', 'btn sm', 'Use the Brightspace mark');
+        useLms.type = 'button';
+        useLms.onclick = () => syncPost('resolve', {component: clash.component, choice: 'lms'});
+        const keep = el('button', 'btn quiet sm', 'Keep mine');
+        keep.type = 'button';
+        keep.onclick = () => syncPost('resolve', {component: clash.component, choice: 'mine'});
+        acts.append(useLms, keep);
+        box.appendChild(acts);
+      }
+      clashes.appendChild(box);
+    }
+
+    /* 2. Weight disagreements. Reported, never resolved: the outline wins and
+          the sentence says so. Only shown on a course where Brightspace's own
+          weights add up, or it would fire on three courses in four. */
+    const weights = $('syncWeights');
+    weights.replaceChildren();
+    for (const row of (data.disagreements || [])) {
+      weights.appendChild(el('p', 'disagree', row.message));
+    }
+
+    /* 3. Items nothing matched. Asked once; the answer is remembered. */
+    const unmapped = $('syncUnmapped');
+    unmapped.replaceChildren();
+    const waiting = items.filter(x => x.map_source === 'none' && !x.display_only);
+    if (waiting.length) {
+      unmapped.appendChild(el('p', 'note',
+        waiting.length === 1
+          ? 'One mark arrived that Nexora could not place in your scheme. Tell it where this goes and it will remember.'
+          : `${waiting.length} marks arrived that Nexora could not place in your scheme. Tell it where they go and it will remember.`));
+    }
+    for (const item of waiting) {
+      const row = el('div', 'mapr');
+      const name = el('span', 'nm', item.name);
+      if (item.points != null) {
+        name.appendChild(el('span', 'sub',
+          `${item.points}/${item.max_points}` + (item.category ? ` · ${item.category}` : '')));
+      }
+      const pick = el('select');
+      pick.setAttribute('aria-label', `Where ${item.name} belongs`);
+      const none = el('option', null, 'Choose a component…');
+      none.value = '';
+      pick.appendChild(none);
+      for (const comp of (data.components || [])) {
+        const opt = el('option', null, comp);
+        opt.value = comp;
+        pick.appendChild(opt);
+      }
+      const drop = el('option', null, 'Not part of my scheme');
+      drop.value = '__skip__';
+      pick.appendChild(drop);
+      pick.onchange = () => {
+        if (!pick.value) return;
+        syncPost('map', {item_uid: item.item_uid,
+                         component: pick.value === '__skip__' ? '' : pick.value});
+      };
+      row.append(name, pick);
+      unmapped.appendChild(row);
+    }
+
+    /* 4. The whole list, folded away. It is the audit trail rather than the
+          thing to read: a student checking Nexora against Brightspace opens
+          it, and everyone else never needs to. */
+    const table = $('syncAll');
+    table.replaceChildren();
+    for (const item of items) {
+      const tr = el('tr');
+      tr.dataset.state = item.conflict ? 'clash'
+        : (item.map_source === 'skip' ? 'skip' : '');
+      const left = el('td', null, item.name);
+      const bits = [];
+      if (item.mapped_to) bits.push('counts toward ' + item.mapped_to);
+      else if (item.map_source === 'skip') bits.push('not part of your scheme');
+      /* A pass/fail or text item is not waiting to be placed -- there is no
+         percentage in it to place. "Not placed yet" read as a job Nexora had
+         left half done. */
+      else if (item.display_only) bits.push('no percentage to record');
+      else bits.push('not placed yet');
+      if (item.is_bonus) bits.push('bonus');
+      if (item.excluded) bits.push('Brightspace excludes it from the grade');
+      if (item.posted) bits.push('posted ' + item.posted);
+      left.appendChild(el('span', 'sub', bits.join(' · ')));
+      const mark = el('td', 'n',
+        item.display_only ? (item.displayed || '—')
+          : (item.points == null ? '—' : `${item.points}/${item.max_points}`));
+      tr.append(left, mark);
+      table.appendChild(tr);
+    }
+  }
+
+  async function loadSynced() {
+    if (!course) { $('syncPanel').hidden = true; return; }
+    try {
+      const r = await fetch(`/api/course/${encodeURIComponent(course)}/synced-grades`);
+      if (!r.ok) { $('syncPanel').hidden = true; return; }
+      renderSync(await r.json());
+    } catch (e) { $('syncPanel').hidden = true; }
+  }
 
 })();
 

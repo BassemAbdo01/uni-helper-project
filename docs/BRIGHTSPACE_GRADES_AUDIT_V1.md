@@ -64,26 +64,52 @@ course.** The conversion is
 
     course weight = category.Weight x (item.Weight / sum of item weights in that category)
 
-and it only holds when that sum is sane, which brings us to the real problem.
+> **Correction, 2026-12-02, while building Phase B.** This section originally
+> wrote that divisor as **100**, generalising from SYSC2004A, where the inner
+> sum happens to be 100. It is not the general shape. Driving the API again
+> against **ECOR1032B** found "Pre-lab Quizzes" weighted 10 holding ten items
+> each weighted **1** — an inner sum of 10. Dividing by 100 gives each quiz
+> **0.1%** instead of 1%, and the "is the inner sum near 100?" gate this
+> section went on to propose would have thrown the whole course away.
+>
+> Normalising by the **real** sum is correct whatever the sum is, and it is
+> how D2L's own interface presents weights inside a category. With the fix,
+> ECOR1032B's 26 items derive to exactly **100.00** where the old arithmetic
+> read 102 and refused to compare. The paragraph below about categories
+> summing to 110 and 128.3 therefore describes a non-problem: a category
+> always normalises to its own weight.
+>
+> `WeightedDenominator`, which the grade *values* also carry, was checked as a
+> shortcut and is **not** the course weight: on ECOR1032B it reads 11.111 for
+> a 1% quiz — 100/9, the item's share of its category *after* the dropped
+> quiz — and the column sums to 367 across the course.
+>
+> What genuinely cannot be derived is a category with `Weight: null`, which is
+> a points-based grade book. ECOR1034D has three of them over sixteen items.
+> There the right answer is no weight at all.
 
 ### 2. Brightspace's own weights do not add up, on most courses
 
-Summing every category weight plus every uncategorised item's weight, per
-course, across the 28 courses that have grade items:
+Summing the course weight of every item, per course, across the 28 courses
+that have grade items — re-measured with the corrected derivation above:
 
 ```
-21  30  30  40  44  50  54  60  60  61  68  78  85  90
-100 100 100 100 100 101 101 102 110 110 110 130 160 220
+0   21  30  30  40  40  50  54  60  60  60  68  75  85  90
+99.99  100 100 100 100 100 100 100 110 110 110 130 220
 ```
 
-**Only 8 of 28 land within 5 points of 100.** Within a single course the
-categories misbehave too — SYSC2004A's items sum to 100.0 inside Labs, **110
-inside Assignments and 128.3 inside Midterm Exam**.
+**Only 8 of 28 land within 5 points of 100**, which is what the first pass
+found too: the formula fix moves individual courses (ECOR1032B 102 → 100.00,
+MATH1004C 61 → 60) without moving the headline. The low totals are mostly
+courses whose categories state no weight at all, which is a points-based
+grade book rather than a broken one — but either way there is no percentage
+to compare against an outline.
 
 Three further wrinkles: **13 of 28 courses have no categories at all**;
 `WeightDistributionType` takes three different values across 55 categories
-(0: 21, 1: 23, 2: 11), which changes what a weight even means; and
-uncategorised items carry their own course-level weights alongside.
+(0: 21, 1: 23, 2: 11) and is `null` on a points-based one; and uncategorised
+items carry their own course-level weights alongside — their `CategoryId` is
+**0**, not null, which is the trap in reading them.
 
 **So Brightspace is not a second opinion about the grading scheme.** The
 outline stays the source of truth. This directly shapes the roadmap's "flag it
@@ -99,6 +125,13 @@ assignment link**. The grade item "Lab 9" carries `ToolItemId: 304803`, and
 Nexora's deadline for Lab 09 links to `folder_submit_files.d2l?db=304803`.
 Tool ids seen: `2000` (Assignments/dropbox, 88 items), `51000` (Quizzes, 154),
 `390000` (36).
+
+Checked again for **quizzes**, which are the larger half and were not covered
+by the first check: on ECOR1032B the grade item "Lab 0 Pre-lab quiz" carries
+`ToolItemId: 179412` and that course's quiz list gives the same quiz
+`QuizId: 179412` — the id Nexora writes into `quiz_summary.d2l?qi=`. **20 of
+the 22 tool-bearing items in that course resolve to a real quiz or dropbox
+id**; the two that do not are grade items for quizzes no longer in the list.
 
 The remaining **278 items have no associated tool** — hand-entered grade items
 like "Lecture Attendance" or "Midterm MCQ answers". Those need name matching

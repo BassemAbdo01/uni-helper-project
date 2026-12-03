@@ -1312,6 +1312,31 @@ Same lesson as the model table and the `15 requests` rate-limit test: pin
 invariants, never measurements -- and a date written into a fixture is a
 measurement of when it was written.
 
+**Four more went off and each was a different shape of the same mistake**
+(found green-to-red on 2026-12-02):
+
+| File | What was written down | What it should have asked |
+|---|---|---|
+| `test_deadline_trust` | a literal `2026-09-18` | `date.today() + 10 days` |
+| `test_local_clock_and_terms` | literal October dates **and** the literal term "Fall 2026" | dates ahead of today, and `_term_from_dates` on those same dates |
+| `test_timezone_repair` | the literal `"22:00"` | `utc_wall_clock`, because 02:00Z is 22:00 in Toronto in summer and 21:00 in winter |
+| `test_dashboard_stat_window` | `date.today()` | `_today_for_request()` |
+
+The last is the sharpest and is **not** about expiry. `date.today()` is the
+machine's local date; every countdown on the dashboard is measured from
+`_today_for_request()`, the student's own day falling back to UTC. Those agree
+all afternoon and differ for the last few hours of every evening in Eastern,
+so the fixture passed in the morning and failed at night: "due today" computed
+to -1 and read Overdue, "in eight days" computed to 7 and landed inside the
+week. **That is precisely the bug the file exists to pin, arriving in the test
+itself.** A test dates its fixtures on the student's clock, which the study
+room already learned -- and `app.test_client()` used as a context manager
+keeps the last request's context alive, so `_today_for_request()` answers
+correctly from the test body.
+
+An expected value derived from the same inputs the code gets is better than
+one written down, every time.
+
 ## A stored timestamp is UTC; a displayed one is the student's clock
 
 `local_stamp(value, fmt, user)`, registered as the Jinja filter
@@ -2410,6 +2435,120 @@ the top, and the term is the group heading rather than a suffix on every row.
 
 Two screens grouping courses by different rules is the same class of bug as two
 screens disagreeing about a grade. Keep one definition.
+
+## Marks arriving from Brightspace, without overwriting the student's
+
+`SyncedGrade`, `_import_grades`, `_apply_synced_grades`, and the panel on the
+grade calculator. The extension sends the three D2L grades endpoints as they
+came back and **every line that interprets them is on the server**, the rule
+the Canvas path already follows -- so the category arithmetic and the mapping
+tiers can be corrected for every student on the next page load rather than
+waiting on a Web Store review.
+
+It is a second table rather than more columns on `GradeEntry` because the
+mapping is **many-to-one**: an outline says "Labs 6%" and Brightspace has Lab
+1 to Lab 12. Keeping the raw rows is what makes the three hard parts possible
+at all -- a conflict can be SHOWN rather than settled by whoever wrote last, a
+mapping the student confirmed survives the next sync, and the two sources'
+weights can be compared without either overwriting the other.
+
+**`GradeEntry.source` decides who may write a row**, and the four values are
+four different facts:
+
+| | |
+|---|---|
+| `''` | typed, or old enough that nobody recorded it |
+| `'manual'` | the student was shown a conflict and chose their own mark |
+| `'brightspace'` / `'canvas'` | the LMS owns it and may rewrite it |
+
+A typed mark **with a score in it** is a conflict: recorded, surfaced with
+both numbers side by side, and left exactly as it was. A typed row with no
+score is filled, because there is nothing there to overwrite -- and that is
+the common case, since a scheme is usually confirmed before a single mark
+exists. `'manual'` is the student having been ASKED and having said no, which
+is why they are not asked again; `_evaluate_pass_rules` once more, where
+"nobody recorded it" and "they declined" must not share an answer.
+
+**`notes` was carrying Canvas's join key** and no longer does. It is a
+255-character field the student reads and edits on their own grade sheet: a
+student who cleared the note detached the row from Canvas for ever, and until
+then they were reading `canvas:5512` where a sentence belongs. `lms_uid` is
+the key now, and the legacy value is migrated rather than duplicated.
+
+**Only the two routes where the student just said so may clear a mark.**
+Declining an item releases the row it fed -- safe, because the row is one
+Nexora wrote, so this is undoing our own edit. The periodic sync must never do
+it: `myGradeValues` can fail while `grades/` succeeds, and the extension
+deliberately still sends the definitions, so a sync that cleared on absence
+would erase a whole course of marks on one bad request. "Nothing arrived" and
+"it is not mine any more" are different facts.
+
+### The weight arithmetic, and the audit line that was wrong
+
+Item `Weight` is **category-relative**. SYSC2004A's "Lab 1" reads 8.333 and is
+worth 0.5% of the course.
+
+    course weight = category.Weight x (item.Weight / item weights in that category)
+
+`docs/BRIGHTSPACE_GRADES_AUDIT_V1.md` wrote that divisor as **100**, which is
+true only of the course it generalised from. Driving the API again found
+ECOR1032B's "Pre-lab Quizzes" weighted 10 holding ten items each weighted
+**1** -- dividing by 100 makes every quiz 0.1%, and the sanity gate the audit
+proposed would have discarded a course whose weights are perfectly clear.
+Normalising by the real sum is right whatever the sum is: ECOR1032B's 26 items
+then derive to exactly **100.00**, against 102 before.
+
+`WeightedDenominator` on the grade values looks like a shortcut and is not the
+course weight -- 11.111 for a 1% quiz (100/9, its share of the category *after*
+the drop), summing to 367 across the course.
+
+A category with `Weight: null` is a points-based grade book and states no
+percentage at all. **It records no weight rather than inventing one**, because
+the only thing a derived weight is ever used for is deciding whether to tell
+the student the two sources disagree, and a made-up number there has Nexora
+arguing with an outline on evidence it does not have. The outline is what the
+calculator uses, always.
+
+**The disagreement flag is gated on Brightspace agreeing with itself.** Only 8
+of 28 real courses total within five points of 100; on the other twenty a flag
+would cry wolf on three courses in four until the student stopped reading any
+of them.
+
+### Mapping, in four tiers
+
+- **id** -- `AssociatedTool.ToolItemId` is the same id Nexora already holds
+  inside the link it scraped: the grade item "Lab 9" carries 304803 and the
+  deadline links to `folder_submit_files.d2l?db=304803`. Confirmed for quizzes
+  too (`ToolItemId` 179412 == that quiz's `QuizId`), which are the larger half
+  -- 20 of 22 tool-bearing items in one course resolve to a real id. Half of
+  all items (278/556) carry one. What the id settles is which piece of WORK
+  the mark is, not which component it counts toward; the component is still a
+  name question, but the deadline's title is usually cleaner than the grade
+  item's, and the task is what Phase C will name.
+- **name** -- `_assessment_stem`, reused rather than given a second opinion.
+- **category** -- the Brightspace category, which is how "Labs 6%" meets Lab 1
+  through Lab 12.
+- **the student**, once. `_STUDENT_DECIDED_MAP` is what the sync leaves alone,
+  and it includes "not part of my scheme": the first version preserved only a
+  component they picked, so declining an item was undone by the very next sync
+  -- the `sync_state='dismissed'` rule, found by the test rather than by
+  reading.
+
+Aggregation is **points over points**, not the mean of percentages, which
+differ the moment one lab is out of 15. A `NumberOfLowestToDrop` rule (set on
+12 of the categories measured) is applied **only once every instance is
+marked**: dropping the lowest of the three labs that have happened, out of
+twelve, flatters a grade the student is about to be judged on. A `PassFail` or
+`Text` item never becomes a percentage -- `DisplayedGrade` is what there is,
+the same way an unmarked row is not a zero. An item Brightspace excludes from
+its own calculation is not averaged in, because that one is a boolean rather
+than a number and so does not rest on the arithmetic that is often broken --
+but a student who maps it by hand outranks that, since the outline decides
+what counts and they have read it.
+
+**Never read the final calculated grade.** 404 on 34 of 39 courses, and where
+it answers it returned 0/110 for a course with marks in it.
+`_compute_official_result` keeps computing it.
 
 ## The two LMS integrations
 

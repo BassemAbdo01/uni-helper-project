@@ -279,7 +279,12 @@ def test_the_calendar_shows_the_time_so_it_can_be_checked(client):
     client.post("/api/timezone", json={"timezone": "America/Toronto"})
     import_feed(client)
     body = client.get("/calendar?month=" + _d("2026-10-06")[:7]).get_data(as_text=True)
-    assert "22:00" in body
+    # Computed, not written down: 02:00Z is 22:00 in Toronto in summer and
+    # 21:00 in winter, and the anchored fixture crosses the changeover twice a
+    # year. The literal "22:00" was a measurement of which side of it the
+    # fixture happened to fall on the day it was written. Same lesson as line
+    # 242 and as the model table: pin invariants, never measurements.
+    assert utc_wall_clock(_d("2026-10-07"), "02:00") in body
     assert 'data-date="%s"' % _d("2026-10-06") in body
 
 

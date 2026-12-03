@@ -717,6 +717,39 @@ async function scanCourseDirect(course, origin) {
     }
   }
 
+  // Grades are not content items, so they travel to their own endpoint and
+  // the server does every line of the interpreting -- the same rule the
+  // Canvas path follows. Three fetches, all of which answered 200 on 39 of 39
+  // of one student's real courses.
+  //
+  // `grades/final/values/myGradeValue` is deliberately NOT among them: it
+  // 404s on 34 of those 39 and is wrong where it answers, returning 0/110 for
+  // a course with marks in it. Nexora computes the grade itself.
+  const grades = { definitions: [], values: [], categories: [], ok: false };
+  try {
+    const defs = await firstWorking(
+      [v => `/d2l/api/le/${v}/${course.source_uid}/grades/`], versions, origin);
+    grades.definitions = listFromPaged(defs.data);
+    grades.ok = true;
+    diagnostics.endpoints.grades = defs.path;
+    for (const [key, path] of [
+      ['values', `/d2l/api/le/${defs.version}/${course.source_uid}/grades/values/myGradeValues/`],
+      ['categories', `/d2l/api/le/${defs.version}/${course.source_uid}/grades/categories/`]
+    ]) {
+      try { grades[key] = listFromPaged(await brightspaceJson(path, origin)); }
+      catch (error) {
+        if (error.code === 'AUTH_EXPIRED') throw error;
+        // The definitions alone are still worth sending: they carry the
+        // weights, the categories a student can read off the item names, and
+        // the tool ids that map a grade item to its assignment.
+        diagnostics.errors[`grade-${key}`] = error.message;
+      }
+    }
+  } catch (error) {
+    if (error.code === 'AUTH_EXPIRED') throw error;
+    diagnostics.errors.grades = error.message;
+  }
+
   const deduped = new Map();
   for (const item of items) deduped.set(item.source_uid, item);
   const contentOk = !diagnostics.errors.content;
@@ -724,10 +757,15 @@ async function scanCourseDirect(course, origin) {
   return {
     ok: successfulSections > 0,
     authenticated: true,
+    // Grades are deliberately left out of `complete`. That flag decides
+    // whether the server may REPLACE a course's content rows, and a course
+    // with no grade book at all -- which 11 of 28 measured courses have -- is
+    // not an incomplete scan of anything.
     complete: successfulSections >= 3 && contentOk && nothingTruncated,
     method: 'background-session-api',
     diagnostics: { ...diagnostics, successfulSections },
     items: [...deduped.values()],
+    grades,
     error: successfulSections ? '' : 'Brightspace API routes were unavailable for this session.'
   };
 }
@@ -788,6 +826,10 @@ async function runSyncAllCourses(trigger = 'manual') {
     updated: 0,
     unchanged: 0,
     preserved: 0,
+    gradeItems: 0,
+    gradesApplied: 0,
+    gradeConflicts: 0,
+    gradesUnmapped: 0,
     details: [],
     method: 'background-smart-sync',
     trigger
@@ -819,6 +861,31 @@ async function runSyncAllCourses(trigger = 'manual') {
           scan_meta: { method: scan.method, complete: trustworthy, diagnostics: scan.diagnostics || {}, trigger }
         }
       });
+      // Posted separately and never allowed to fail the course. A grade book
+      // a student cannot read is a missing feature; a content sync that stops
+      // because of one loses their deadlines.
+      if (scan.grades && scan.grades.ok) {
+        try {
+          const marks = await api('/api/sync/grades', {
+            method: 'POST',
+            body: {
+              course: course.code,
+              definitions: scan.grades.definitions,
+              values: scan.grades.values,
+              categories: scan.grades.categories
+            }
+          });
+          summary.gradeItems += marks.items || 0;
+          summary.gradesApplied += marks.applied || 0;
+          summary.gradeConflicts += marks.conflicts || 0;
+          summary.gradesUnmapped += marks.unmapped || 0;
+        } catch (error) {
+          if (error.code === 'AUTH_EXPIRED') throw error;
+          scan.diagnostics = scan.diagnostics || {};
+          scan.diagnostics.errors = { ...(scan.diagnostics.errors || {}), gradeSync: error.message };
+        }
+      }
+
       if (!scan.ok) throw new Error(scan.error || 'Brightspace did not return any content for this course.');
 
       summary.scanned++;

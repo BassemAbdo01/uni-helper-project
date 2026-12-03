@@ -119,16 +119,28 @@ def test_a_synced_assignment_becomes_a_visible_deadline(synced, client):
 
 
 def test_it_reaches_the_feed_google_subscribes_to(synced, client):
+    """Anchored ahead of today, because the feed leaves old events out.
+
+    This was written against a literal 2026-09-18 and went off the moment
+    that date passed -- a fixture dated in the past is a test with a timer on
+    it, and what this pins is that a scraped `due_at` reaches the `.ics` at
+    all, not which week it falls in. 17:00Z is midday in Eastern, so the
+    calendar day is the same in any plausible student zone and the DTSTART
+    can be asserted exactly.
+    """
     import app as nexora
+    from datetime import date, timedelta
+    due = date.today() + timedelta(days=10)
     push(client, synced, [{"content_type": "quiz", "title": "Quiz 1",
-                           "source_uid": "q1", "due_at": "2026-09-18T17:00:00Z"}])
+                           "source_uid": "q1",
+                           "due_at": f"{due.isoformat()}T17:00:00Z"}])
     with nexora.app.app_context():
         user = nexora.User.query.filter_by(email="cal@carleton.ca").first()
         token = nexora._calendar_token(user, create=True)
         nexora.db.session.commit()
     feed = client.get(f"/calendar/feed/{token}.ics").get_data(as_text=True)
     assert "Quiz 1" in feed
-    assert "20260918" in feed
+    assert due.strftime("%Y%m%d") in feed
 
 
 def test_content_without_a_due_date_creates_no_deadline(synced, client):

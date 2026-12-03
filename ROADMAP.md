@@ -237,11 +237,26 @@ sections below do not say:
      posted time. And the **final calculated grade is unusable** — 404 on 34
      of 39, wrong where it answers.
 
-   Phase B then: synced marks into `GradeEntry` with provenance and posted
-   time, id-first mapping, never overwrite a typed mark silently, additive
-   migration. Phase C: one event per posted mark that explains what it changed
-   ("you now need 58% on the final to keep your B"), a saved target per
-   course, and the at-risk courses pulling study hours.
+   **Phase B is done.** Synced marks reach `GradeEntry` with provenance and a
+   posted time, mapped id-first; a typed mark is never silently replaced; the
+   weight flag is gated on Brightspace agreeing with itself. The live
+   reasoning is in CLAUDE.md. Three things the audit did not anticipate:
+
+   - **the audit's own weight formula was wrong**, and re-driving the API is
+     what found it: the divisor is the category's real inner sum, not 100.
+     ECOR1032B's 26 items derive to exactly 100.00 with the fix and were
+     thrown away entirely without it.
+   - **`notes` was carrying Canvas's join key**, in a field the student reads
+     and edits. Moved to `lms_uid`, legacy values migrated.
+   - **only the student may clear a mark.** A sync that cleared on absence
+     would erase a course the first time `myGradeValues` failed.
+
+   It needs the extension released: **3.5.5**, and the store is still on
+   3.5.1. Nothing arrives until that ships.
+
+   Phase C: one event per posted mark that explains what it changed ("you now
+   need 58% on the final to keep your B"), a saved target per course, and the
+   at-risk courses pulling study hours.
 4. **Job system** — heartbeat, 3-attempt cap, idempotency, startup requeue, env flag off
 5. **Ask Nexora ordering** + study blocks and timetable on the Calendar
 6. **Export + archive** — transient storage, expiring link is the policy
