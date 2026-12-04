@@ -43,12 +43,20 @@
     <li>Assignment, quiz, and deadline titles and their due dates</li>
     <li>Announcement titles and text</li>
     <li>Links back to the original items in your LMS</li>
-    <li>The text of a lecture or course outline — <strong>only</strong> for the specific
-        file you ask Nexora to summarise, analyse, or turn into study tools</li>
+    <li><strong>Your own marks</strong> — the grade items in each course, the weight
+        and category Brightspace gives each one, and the score recorded against your
+        name. This is what the grade calculator compares against your course outline.
+        Nexora reads them; it never writes a grade back to your LMS, and no other
+        student can see them.</li>
+    <li>The text of a lecture, course outline, or other course file. Most of this
+        arrives with the page itself. Where an item's text is too short to be usable,
+        Nexora fetches that one file during the sync to read it; it keeps the
+        extracted <strong>text</strong> and discards the file.</li>
   </ul>
   <p>
-    It does not read anything outside your LMS. It has no access to your other tabs,
-    your browsing history, or any site you have not explicitly granted it.
+    It reads your LMS and Nexora's own pages — the latter only to collect the key that
+    links the extension to your account. It has no access to your other tabs, your
+    browsing history, or any other site you have not explicitly granted it.
   </p>
 
   <h2>If you use Canvas instead</h2>
@@ -72,14 +80,20 @@
 
   <h2>Permissions, and why each one exists</h2>
   <ul>
-    <li><strong>Your university's domain</strong> — requested one origin at a time, when
-        you press "Allow this Brightspace" on your own LMS. Nothing is granted at install.</li>
+    <li><strong>Your university's domain</strong> — <em>not</em> granted at install. It is
+        requested one origin at a time, when you press "Allow this Brightspace" on your
+        own LMS, and you can withdraw it in Chrome at any time.</li>
+    <li><strong>Nexora's own address</strong> — granted at install, so the extension can
+        send what it reads to your account and pick up the key that pairs it. This is the
+        only site access it has before you grant your university's.</li>
     <li><strong>storage</strong> — remembers your Nexora address, your sync preference,
         and the key that links the extension to your account.</li>
     <li><strong>tabs</strong> — finds the Brightspace tab you already have open.</li>
     <li><strong>scripting</strong> — runs the reader on that page when you ask it to.</li>
-    <li><strong>alarms</strong> — schedules the optional background refresh, if you turn
-        it on.</li>
+    <li><strong>alarms</strong> — schedules the background refresh, so your deadlines stay
+        current while your university session is still valid.</li>
+    <li><strong>notifications</strong> — a Chrome notification when a sync cannot finish,
+        usually because your university has signed you out. Nothing is sent anywhere.</li>
   </ul>
 
   <h2>Artificial intelligence</h2>

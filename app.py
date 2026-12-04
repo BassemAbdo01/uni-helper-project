@@ -18469,7 +18469,11 @@ def support():
 def privacy():
     """Public, and deliberately not behind login: the Chrome Web Store listing
     has to link to it, and a reviewer reads it without an account."""
-    return render_template("privacy.html", updated="31 August 2026")
+    # Moved with the content, not with the calendar. The August text predated
+    # grade sync, the `notifications` permission and the install-time host
+    # permission, so it described a product that had not existed for months --
+    # a policy whose own date is wrong about itself.
+    return render_template("privacy.html", updated="3 December 2026")
 
 
 def _public_budget_left():
