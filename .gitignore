@@ -15,3 +15,8 @@ scratchpad/
 # and these are one student private documents. Two were committed by a test
 # run before this line existed.
 static/nexora_uploads/
+
+# Shadow-run output. It names real courses and user ids read from the
+# production database, so it is a report to read and delete, never a file to
+# commit.
+shadow*.md
