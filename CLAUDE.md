@@ -643,6 +643,62 @@ rather than as there being nothing to report. And a failing rule puts FAIL on
 the card with the rule's own sentence as the title, because FAIL is a real
 answer and a card that can only say numbers would have to round it to one.
 
+## A dash is an answer to "nothing is marked", not to "most of your term is"
+
+Reported with screenshots: the same student, the same course, the same minute.
+
+| Screen | Headline |
+|---|---|
+| Course workspace -> Grade Intelligence | `OFFICIAL RESULT · INCOMPLETE · —` |
+| Grade calculator | `80.00% · A- · your average across the 60% marked so far` |
+
+Neither is wrong about the OFFICIAL grade -- it genuinely is undecided until
+the final is marked, and both say so. But one says it usefully and the other
+says nothing at all, so a student holding 85, 80 and 76 across 60% of the
+course opens the workspace and concludes Nexora cannot tell them anything.
+
+**The engine already knew.** `_compute_official_result` has always returned
+`current_on_completed` and `completed_weight`; this page never read either.
+So the fix is display-only, and the number comes from the SERVER rather than
+from a second copy of the arithmetic -- `_compute_official_result` is still
+the only thing that decides, which is the rule the dashboard card above
+follows for the same reason.
+
+**`current_on_completed` is 0, not None, when nothing has been marked.** So
+the figure cannot be what decides whether to print it: gating on it puts
+**"0.00% so far"** on a course nobody has been graded in, which reads as a
+catastrophic grade and is worse than the dash it replaced. `completed_weight`
+is the only field that tells the two apart, so the WEIGHT is what is asked.
+The `_evaluate_pass_rules` split again -- "nothing to say" and "a bad answer"
+are different facts.
+
+**A multi-option course gets a RANGE, never a pick.** Each option already
+carried its own `standing`, and which scheme will apply is genuinely unknown
+while marks are outstanding -- so printing one of them large would be Nexora
+choosing a grading scheme on the student's behalf and showing the result as
+though it were theirs. Where the eligible schemes agree there is one figure;
+where they do not it reads `78.00–85.00% so far`, and the cards below break it
+down per scheme. Those cards had the same defect one level down: an option in
+progress rendered as the bare word "Incomplete" while its standing sat unused
+on the response.
+
+**Once there IS an official grade the standing says nothing.** Two numbers for
+one student in one panel is the failure this whole file keeps paying for.
+
+Two things found by driving it:
+
+- **The sentence rendered one word per line.** `.official-status` was
+  `auto auto 1fr` with the explanation in that last column, which survived
+  only while the multi-option branch was the one with a `<p>`. This panel sits
+  in a column beside the tutor, so the CONTAINER can be ~250px wide while the
+  VIEWPORT is wide enough that no media query fires. The chip and the figure
+  share a row; the sentence gets its own.
+- **"Pass mark 50.0%" was the loudest thing on the tab** at 25px against a
+  30px headline that was a dash. Nominally smaller is not smaller: 83% of a
+  size reads as the same size. It is a constant lifted out of the outline, so
+  it is sized like one (18px) and the student's own number is what the eye
+  lands on.
+
 ## The grading scale is one click for the students this is built for
 
 `GRADING_SCALE_PRESETS`. Carleton's published table is A+ 90-100, A 85-89,
