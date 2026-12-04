@@ -25,6 +25,7 @@
     <header><div><span class="k">In your words</span><h2>What happened?</h2></div></header>
     <div class="body pad">
       <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="field">
           <label for="message">Your feedback</label>
           <textarea id="message" name="message" required

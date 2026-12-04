@@ -31,11 +31,11 @@ def test_the_key_offered_is_the_signed_in_accounts_own(client):
     """Two accounts, one browser: the key must follow the session."""
     client.post("/signup", data={"name": "A", "email": "acc-a@carleton.ca", "password": PASSWORD})
     key_a = client.get("/api/sync/extension-key").get_json()["token"]
-    client.get("/logout")
+    client.post("/logout")
     client.post("/signup", data={"name": "B", "email": "acc-b@carleton.ca", "password": PASSWORD})
     key_b = client.get("/api/sync/extension-key").get_json()["token"]
     assert key_a and key_b and key_a != key_b
-    client.get("/logout")
+    client.post("/logout")
     client.post("/login", data={"email": "acc-a@carleton.ca", "password": PASSWORD})
     assert client.get("/api/sync/extension-key").get_json()["token"] == key_a
 

@@ -216,7 +216,7 @@ def test_a_referral_pays_only_once_the_friend_actually_uses_it(client):
     year."""
     signup(client, email="host@carleton.ca")
     code = code_of("host@carleton.ca")
-    client.get("/logout")
+    client.post("/logout")
 
     signup(client, email="friend@carleton.ca", ref=code)
     assert months_of("host@carleton.ca") == 0, "credited before the friend did anything"
@@ -227,7 +227,7 @@ def test_a_referral_pays_only_once_the_friend_actually_uses_it(client):
 def test_a_referral_is_never_paid_twice_for_one_friend(client):
     signup(client, email="host2@carleton.ca")
     code = code_of("host2@carleton.ca")
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="friend2@carleton.ca", ref=code)
     activate(client)
     activate(client)
@@ -238,7 +238,7 @@ def test_a_referral_is_never_paid_twice_for_one_friend(client):
 def test_you_cannot_refer_yourself(client):
     signup(client, email="self@carleton.ca")
     code = code_of("self@carleton.ca")
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="self2@carleton.ca", ref=code)
     import app as nexora
     with nexora.app.app_context():
@@ -246,7 +246,7 @@ def test_you_cannot_refer_yourself(client):
         user.email = "self@carleton.ca-alias"
         nexora.db.session.commit()
     # the real guard: a code that is not a real account is simply ignored
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="nobody@carleton.ca", ref="ZZZZZZZ")
     with nexora.app.app_context():
         assert nexora.User.query.filter_by(email="nobody@carleton.ca").first().referred_by == ""
@@ -261,7 +261,7 @@ def test_referral_credit_is_capped(client):
         user.referral_months = nexora.REFERRAL_MONTHS_MAX
         before = user.paid_until
         nexora.db.session.commit()
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="latecomer@carleton.ca", ref=code)
     activate(client)
     with nexora.app.app_context():

@@ -48,7 +48,7 @@ def student(client):
 
 
 def feed_url(client):
-    res = client.get("/api/calendar/feed")
+    res = client.post("/api/calendar/feed")
     assert res.status_code == 200
     return res.get_json()["url"]
 
@@ -76,15 +76,24 @@ def test_a_link_is_issued_on_request(student):
 
 
 def test_the_link_is_stable_until_it_is_rotated(student):
+    """Asking twice is asking, not replacing.
+
+    Creating and rotating used to be the same bare POST, so the calendar's own
+    Sync button issued a NEW address every time it was pressed -- and that
+    stops every calendar already subscribed from ever updating again, silently,
+    until the student finds and pastes the new one. Rotating has to be asked
+    for in so many words.
+    """
     first = feed_url(student)
     assert feed_url(student) == first
-    rotated = student.post("/api/calendar/feed").get_json()["url"]
+    rotated = student.post("/api/calendar/feed",
+                           json={"rotate": True}).get_json()["url"]
     assert rotated != first
 
 
 def test_rotating_breaks_the_old_link(student):
     old = path_of(feed_url(student))
-    student.post("/api/calendar/feed")
+    student.post("/api/calendar/feed", json={"rotate": True})
     assert student.get(old).status_code == 404
 
 
@@ -103,7 +112,7 @@ def test_one_students_link_never_shows_another_students_work(client):
     signup(client, email="a@carleton.ca")
     add(client, title="Private BIOL midterm")
     url = path_of(feed_url(client))
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="b@carleton.ca")
     add(client, title="Someone elses exam")
     body = client.get(url).get_data(as_text=True)

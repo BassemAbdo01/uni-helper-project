@@ -3,6 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token }}">
+{#- One place per shell, on every page including the anonymous ones, because
+    /login and /signup post too. The shim wraps `fetch` so every
+    state-changing request in the app carries the token, and it sits in <head>
+    deliberately: loaded lower down, a page script's fetch could fire before
+    the wrapper existed and be refused by our own server. #}
+<script src="{{ url_for('static', filename='nexora-csrf.js') }}"></script>
   <title>Study room — Nexora</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

@@ -111,6 +111,17 @@
     stored only as salted hashes and are never recoverable. Password-reset tokens are
     stored hashed, expire after an hour, and can be used once.
   </p>
+  {# Every page sets a session cookie now, signed-out visitors included, because
+     the anti-forgery token lives in it and /login and /signup have to post one
+     too. A policy that is silent about a cookie every visitor gets is the same
+     class of thing as one that was silent about grade sync. #}
+  <p>
+    Nexora sets one cookie, on every page, including before you have an account.
+    It holds your sign-in and an anti-forgery token, which is what stops another
+    website making your browser change something here without you. It is not
+    used to track you, it is never read by anyone else, and there is no
+    advertising or analytics cookie on any page.
+  </p>
 
   <h2>Error reporting</h2>
   <p>

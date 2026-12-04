@@ -53,7 +53,7 @@ def student(client):
                 due_time="23:59", group_id=uuid4().hex, is_deadline=True, source="manual"))
         nexora.db.session.commit()
         uid = user.id
-    token = client.get("/api/calendar/feed").get_json()["url"].rsplit("/", 1)[-1].replace(".ics", "")
+    token = client.post("/api/calendar/feed").get_json()["url"].rsplit("/", 1)[-1].replace(".ics", "")
     return uid, token
 
 

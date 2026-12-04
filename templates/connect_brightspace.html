@@ -8,6 +8,10 @@
 .inline{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
 .inline > *:first-child{flex:1;min-width:220px}
 .inline .btn{flex:none}
+/* Sync now is a POST, so it is a form where it used to be a link. The form is
+   not part of the layout -- `display:contents` keeps the button as the direct
+   flex child `.actions` expects, so the row looks exactly as it did. */
+.inlineform{display:contents}
 
 .state{display:flex;gap:12px;align-items:flex-start;padding:14px 15px;border-radius:6px;
   border:1px solid var(--line);background:var(--surface-2)}
@@ -62,7 +66,13 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     </p>
   </div>
   <div class="actions">
-    <a class="btn" href="/sync">Sync now</a>
+    {# A POST, because this fetches the university's feed and rewrites
+       deadlines. As an <a href> any page on the internet could fire it in a
+       signed-in student's browser. #}
+    <form method="POST" action="{{ url_for('sync_now') }}" class="inlineform">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn" type="submit">Sync now</button>
+    </form>
   </div>
 </div>
 
@@ -106,6 +116,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     <header><div><span class="k">Deadlines</span><h2>Calendar feed</h2></div></header>
     <div class="body pad">
       <form method="POST" action="/save_feed">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="field">
           <label for="feed_url">Brightspace calendar feed link</label>
           <div class="inline">
@@ -218,6 +229,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     <header><div><span class="k">Fallback</span><h2>Backup import</h2></div></header>
     <div class="body pad">
       <form method="POST" action="/import" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="field">
           <label for="ics_file">Calendar file (.ics)</label>
           <div class="inline">

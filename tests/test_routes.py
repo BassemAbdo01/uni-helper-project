@@ -64,7 +64,7 @@ def test_signup_then_dashboard(client):
 
 def test_login_with_wrong_password_is_refused(client):
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
     response = login(client, password="not-the-password")
     assert response.status_code == 200          # re-renders the form
     assert client.get("/dashboard").status_code in (301, 302)
@@ -72,7 +72,7 @@ def test_login_with_wrong_password_is_refused(client):
 
 def test_logout_ends_the_session(client):
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
     assert client.get("/dashboard").status_code in (301, 302)
 
 
@@ -96,7 +96,7 @@ def test_malformed_email_is_rejected(client):
 
 def test_duplicate_email_is_refused(client):
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
     response = signup(client, name="Impostor")
     assert b"already exists" in response.data
 
@@ -117,7 +117,7 @@ def test_one_student_cannot_read_another_students_courses(client):
             name="Midterm", weight=30.0, score=91.0))
         db.session.commit()
 
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="mallory@carleton.ca", name="Mallory")
 
     body = client.get("/api/course/SYSC%201006/grades").get_data(as_text=True)
@@ -269,7 +269,7 @@ def test_reset_is_refused_honestly_when_email_is_not_configured(client):
 
 def test_reset_link_lets_a_student_set_a_new_password(client, mailbox):
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
 
     client.post("/forgot-password", data={"email": "student@carleton.ca"})
     token = _reset_token_from(mailbox)
@@ -279,7 +279,7 @@ def test_reset_link_lets_a_student_set_a_new_password(client, mailbox):
                        data={"password": "a-brand-new-password"}).status_code in (301, 302)
     assert client.get("/dashboard").status_code == 200     # signed in by the reset
 
-    client.get("/logout")
+    client.post("/logout")
     login(client, password="correct-horse-battery")        # the old one
     assert client.get("/dashboard").status_code in (301, 302)
     login(client, password="a-brand-new-password")
@@ -288,7 +288,7 @@ def test_reset_link_lets_a_student_set_a_new_password(client, mailbox):
 
 def test_reset_response_does_not_reveal_whether_an_account_exists(client, mailbox):
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
     known = client.post("/forgot-password", data={"email": "student@carleton.ca"}).data
     unknown = client.post("/forgot-password", data={"email": "nobody@nowhere.test"}).data
     assert known == unknown, "the reply differs, so this form enumerates accounts"
@@ -296,7 +296,7 @@ def test_reset_response_does_not_reveal_whether_an_account_exists(client, mailbo
 
 def test_reset_token_is_single_use(client, mailbox):
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
     client.post("/forgot-password", data={"email": "student@carleton.ca"})
     token = _reset_token_from(mailbox)
     client.post(f"/reset-password/{token}", data={"password": "a-brand-new-password"})
@@ -306,7 +306,7 @@ def test_reset_token_is_single_use(client, mailbox):
 def test_reset_token_is_stored_hashed(client, mailbox):
     import app as nexora
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
     client.post("/forgot-password", data={"email": "student@carleton.ca"})
     token = _reset_token_from(mailbox)
     with nexora.app.app_context():
@@ -320,7 +320,7 @@ def test_expired_reset_token_is_rejected(client, mailbox):
     from app import db
     from datetime import datetime, timedelta
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
     client.post("/forgot-password", data={"email": "student@carleton.ca"})
     token = _reset_token_from(mailbox)
     with nexora.app.app_context():
@@ -332,7 +332,7 @@ def test_expired_reset_token_is_rejected(client, mailbox):
 
 def test_reset_rejects_a_short_password(client, mailbox):
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
     client.post("/forgot-password", data={"email": "student@carleton.ca"})
     token = _reset_token_from(mailbox)
     response = client.post(f"/reset-password/{token}", data={"password": "abc"})
@@ -378,7 +378,7 @@ def test_reset_refuses_the_password_already_in_use(client, mailbox):
     """A student resetting because they think they were hacked must not be able
     to end the flow with the same password they started with."""
     signup(client)
-    client.get("/logout")
+    client.post("/logout")
     client.post("/forgot-password", data={"email": "student@carleton.ca"})
     token = _reset_token_from(mailbox)
 

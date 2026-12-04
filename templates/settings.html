@@ -368,8 +368,15 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
   /* ---- the calendar subscription link ---- */
   const feedStatus = () => $('feedStatus');
 
-  async function feedCall(method) {
-    const res = await fetch('/api/calendar/feed', { method });
+  /* The create is a POST now, and so is the rotate -- the GET used to mint
+     the token, which is a GET that creates a credential. They are told apart
+     by the body rather than by the method, because "give me my link" and
+     "replace my link" must never be the same request: replacing it stops
+     every subscribed calendar from updating. */
+  async function feedCall(method, body) {
+    const res = await fetch('/api/calendar/feed', body
+      ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : { method });
     if (!res.ok) throw new Error('failed');
     return res.json();
   }
@@ -381,7 +388,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
   }
 
   $('createFeed').onclick = async () => {
-    try { showFeed((await feedCall('GET')).url); }
+    try { showFeed((await feedCall('POST')).url); }
     catch { setStatus(feedStatus(), 'Could not create the link. Try again.', 'error'); }
   };
 
@@ -403,7 +410,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
   $('rotateFeed').onclick = async () => {
     if (!confirm('Reset the link? Any calendar already subscribed will stop updating until you paste the new address in.')) return;
     try {
-      showFeed((await feedCall('POST')).url);
+      showFeed((await feedCall('POST', { rotate: true })).url);
       setStatus(feedStatus(), 'New address created. The old one no longer works.', 'success');
     } catch {
       setStatus(feedStatus(), 'Could not reset the link. Try again.', 'error');

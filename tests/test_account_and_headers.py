@@ -86,7 +86,7 @@ def test_the_export_covers_every_table_a_student_fills(student):
 def test_an_export_is_only_ever_your_own(client):
     signup(client, email="one@carleton.ca")
     seed_everything("one@carleton.ca")
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="two@carleton.ca")
     body = json.loads(client.get("/api/account/export").get_data(as_text=True))
     assert body["account"]["email"] == "two@carleton.ca"
@@ -138,7 +138,7 @@ def test_deleting_signs_you_out(student):
 def test_deleting_one_account_leaves_another_alone(client):
     signup(client, email="stays@carleton.ca")
     seed_everything("stays@carleton.ca")
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="goes@carleton.ca")
     seed_everything("goes@carleton.ca")
     client.delete("/api/account", json={"password": PASSWORD, "confirm": "DELETE"})

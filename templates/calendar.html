@@ -688,7 +688,11 @@ dialog.sheet::backdrop{background:#0B0908cc}
     syncSheet.showModal();
     if (feedUrl) return;
     try {
-      const res = await fetch('/api/calendar/feed');
+      // POST: this CREATES the address when there is not one yet, and a GET
+      // that creates a credential can be fired by any page in the world.
+      // Asked twice it returns the same address -- pressing Sync must never
+      // replace a link Google is already subscribed to.
+      const res = await fetch('/api/calendar/feed', { method: 'POST' });
       if (!res.ok) throw new Error('failed');
       showSyncLinks((await res.json()).url);
     } catch {

@@ -176,7 +176,7 @@ def test_a_reset_for_an_unknown_address_answers_the_same_as_a_known_one(client):
     """Telling someone the address is unknown turns this form into a way to
     check who has an account. The two replies must be indistinguishable."""
     _signup(client)
-    client.get("/logout")
+    client.post("/logout")
     known = client.post("/forgot-password", data={"email": "nobody-at-all@carleton.ca"})
     assert known.status_code == 200
     body = known.get_data(as_text=True)

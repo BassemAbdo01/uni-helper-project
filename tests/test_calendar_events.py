@@ -142,7 +142,7 @@ def test_editing_only_the_time_leaves_everything_else_alone(student):
 def test_editing_someone_elses_event_is_a_404(client):
     signup(client, email="owner@carleton.ca")
     event_id = add(client).get_json()["event"]["id"]
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="intruder@carleton.ca")
     assert client.post(f"/api/events/{event_id}", json={"title": "Mine now"}).status_code == 404
     assert client.delete(f"/api/events/{event_id}").status_code == 404

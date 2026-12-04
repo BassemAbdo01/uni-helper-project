@@ -6,6 +6,7 @@ import urllib.error
 import urllib.parse
 import json
 import hashlib
+import hmac
 import secrets
 import io
 import time
@@ -258,6 +259,121 @@ def ai_limit(view):
     fixed above, and not what it counted.
     """
     return limiter.limit(AI_LIMIT)(view)
+
+
+# ============================
+# Cross-site request forgery
+# ============================
+# `SESSION_COOKIE_SAMESITE = "Lax"` was the whole defence, and it is a browser
+# default we were relying on rather than a check we were making. Lax is real
+# protection and it is not sufficient on its own:
+#
+# - it stops a cross-site POST and does NOT stop a cross-site top-level GET,
+#   so every state-changing GET was forgeable by a link or an <img> tag. That
+#   is why `/logout` and `/sync` are POST-only now.
+# - a browser that does not implement it, or a student on one that defaults
+#   SameSite to None, has no defence at all. The app cannot know which.
+# - it is same-SITE, not same-ORIGIN: anything served from a sibling host of
+#   our own registrable domain is "same site" to it.
+#
+# So the token is the check we make ourselves. One per session, compared with
+# `hmac.compare_digest`, required on every method that can change something.
+
+_CSRF_SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
+_CSRF_SESSION_KEY = "_csrf"
+
+
+def _rotate_csrf_token():
+    """Called either side of a sign-in or sign-out.
+
+    Flask-Login does not clear the session on login, so the token minted for
+    an anonymous visitor would otherwise carry on being the token for the
+    account they just signed into. That is session fixation's smaller cousin:
+    anyone who could plant a session cookie would know the victim's CSRF token.
+    Dropping it costs nothing -- the very next page render mints another.
+    """
+    session.pop(_CSRF_SESSION_KEY, None)
+
+
+def csrf_exempt(view):
+    """A route that is NOT authenticated by the session cookie.
+
+    CSRF is an attack on the cookie: a page on another origin makes the
+    browser attach it to a request the student never asked for. A route
+    authenticated by a bearer token in a header is immune for nothing -- the
+    attacker's page cannot read the token and the browser will not send it --
+    and the extension has no page of ours to read a CSRF token from, so
+    demanding one would simply break every sync.
+
+    Exempting a route is therefore a claim about how it authenticates, not a
+    convenience. `test_csrf.py` reads this file and fails if a route carrying
+    this decorator does not authenticate by token, or if a cookie-authenticated
+    route is on the list.
+    """
+    view._nexora_csrf_exempt = True
+    return view
+
+
+def _csrf_token():
+    """The session's token, minted on first sight.
+
+    Read by the context processor, so any rendered page has one -- including
+    /login and /signup, which is what makes login CSRF (an attacker signing a
+    student into an account the attacker controls) fail too.
+    """
+    token = session.get(_CSRF_SESSION_KEY)
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session[_CSRF_SESSION_KEY] = token
+    return token
+
+
+# Off for the test suite, which posts to hundreds of routes with no browser in
+# front of it -- the same reason conftest.py has to undo SESSION_COOKIE_SECURE.
+# `tests/test_csrf.py` turns it back ON for its own module, so the protection
+# itself is tested rather than merely switched off; a switch nobody tests is a
+# switch that does not work the day it matters.
+app.config["NEXORA_CSRF_ENABLED"] = True
+
+
+@app.before_request
+def _check_csrf_token():
+    if not app.config.get("NEXORA_CSRF_ENABLED", True):
+        return None
+    if request.method in _CSRF_SAFE_METHODS:
+        return None
+    view = app.view_functions.get(request.endpoint)
+    if view is not None and getattr(view, "_nexora_csrf_exempt", False):
+        return None
+
+    # The header is how every fetch in the app sends it (static/nexora-csrf.js);
+    # the form field is for the nine ordinary HTML forms, which have to keep
+    # working with no JavaScript at all.
+    sent = (request.headers.get("X-CSRF-Token")
+            or request.form.get("csrf_token") or "")
+    held = session.get(_CSRF_SESSION_KEY) or ""
+    if held and sent and hmac.compare_digest(str(sent), str(held)):
+        return None
+
+    # A forged request and an expired session are indistinguishable from here --
+    # both arrive without a token that matches -- so the answer has to be the
+    # same for both, and the message has to be useful to the student who is not
+    # being attacked, which is almost all of them. "Reload the page" is the
+    # whole fix on their side.
+    app.logger.warning("CSRF check failed on %s %s (endpoint %s)",
+                       request.method, request.path, request.endpoint)
+    message = ("This page has been open long enough that Nexora could not "
+               "confirm the request came from you. Reload the page and try "
+               "again -- nothing was changed.")
+    wants_json = (request.path.startswith("/api/")
+                  or request.accept_mimetypes.best == "application/json"
+                  or request.is_json)
+    if wants_json:
+        return jsonify({"error": message, "code": "csrf"}), 400
+    return render_template("error.html", code="400",
+                           title="Please reload the page",
+                           message=message), 400
+
 
 # ============================
 # Access: a free month, then paid
@@ -4744,6 +4860,10 @@ def _extract_uploaded_course_file(upload):
 
 
 @app.route('/api/sync/process-content', methods=['POST'])
+# Bearer token in a header, no session cookie: there is no cookie for a
+# cross-site page to make the browser attach, and the extension has no page of
+# ours to read a CSRF token from.
+@csrf_exempt
 # Gemini Vision reads any image whose local OCR comes back thin, and Render
 # ships no Tesseract binary, so in production every image that arrives here is
 # a Gemini call. This was the only Gemini-backed route with neither a limit nor
@@ -5354,6 +5474,8 @@ def reset_password(token):
     PasswordResetToken.query.filter_by(user_id=user.id, used_at=None).delete()
     db.session.commit()
     session.permanent = True
+    # Never carry an anonymous session's CSRF token into a signed-in account.
+    _rotate_csrf_token()
     login_user(user, remember=True)
     return redirect(url_for("home"))
 
@@ -5403,6 +5525,7 @@ def signup():
         db.session.commit()
 
         session.permanent = True
+        _rotate_csrf_token()
         login_user(user, remember=True)
         # Straight to the one question that makes Nexora work. A new account
         # landing on an empty dashboard has to go and find "Brightspace" in
@@ -5430,6 +5553,7 @@ def login():
             return render_template("login.html", error="Invalid email or password.")
 
         session.permanent = True
+        _rotate_csrf_token()
         login_user(user, remember=True)
         return redirect(url_for("home"))
 
@@ -5709,18 +5833,37 @@ def account_delete():
     return jsonify({"ok": True, "deleted": email})
 
 
-@app.route("/logout", methods=["POST", "GET"])
+@app.route("/logout", methods=["POST"])
 def logout():
-    """POST for real; GET only to keep an old bookmark working.
+    """POST only.
 
     As a GET this was a one-tag attack: any page anywhere could sign a student
-    out with <img src="https://nexora/logout">. Harmless on its own, and
-    exactly the kind of thing that should not be true of a paid product. The
-    templates all POST now; the GET branch survives so a bookmarked link or a
-    stale tab still lands somewhere sensible rather than on an error.
+    out with <img src="https://nexora/logout">, and SameSite=Lax does not stop
+    it -- Lax deliberately allows a cross-site top-level GET, which is the
+    whole reason a GET must never change anything. Harmless in itself and
+    exactly the kind of thing that should not be true of a paid product.
+
+    The GET branch used to survive "to keep an old bookmark working", which is
+    the trade this fix refuses: a bookmark is worth a page with a button on it,
+    not a hole. `logout_prompt` below is that page.
     """
     logout_user()
+    _rotate_csrf_token()
     return redirect(url_for("landing"))
+
+
+@app.get("/logout")
+def logout_prompt():
+    """What an old /logout bookmark now lands on: a button, and no state change.
+
+    Signing someone out on a GET is the defect; answering 405 and telling them
+    nothing is a worse page than the one they expected. This asks, which is
+    also the honest shape -- the POST carries the CSRF token, so the sign-out
+    is something this student did on purpose.
+    """
+    if not current_user.is_authenticated:
+        return redirect(url_for("landing"))
+    return render_template("logout.html")
 
 
 # Content that is news when it is published, not when it is imported. An
@@ -14347,6 +14490,7 @@ def course_visibility(course_code):
 
 
 @app.route("/api/sync/courses", methods=["POST"])
+@csrf_exempt   # bearer token, no cookie -- see `csrf_exempt`
 def sync_courses():
     user = _extension_user_from_request()
     if not user:
@@ -14561,6 +14705,7 @@ def extension_sync_status():
 
 
 @app.route("/api/sync/content", methods=["POST"])
+@csrf_exempt   # bearer token, no cookie
 def sync_course_content():
     user = _extension_user_from_request()
     if not user:
@@ -14592,6 +14737,7 @@ def sync_course_content():
 
 
 @app.route("/api/sync/grades", methods=["POST"])
+@csrf_exempt   # bearer token, no cookie
 def sync_grades():
     """The three D2L grades endpoints, as the extension read them.
 
@@ -16799,6 +16945,10 @@ def _dispatch_reminders(now_utc=None, link=""):
 
 
 @app.route("/api/reminders/dispatch", methods=["POST"])
+# An external cron calls this with REMINDER_DISPATCH_TOKEN and no session at
+# all. Nothing it does is attributable to a signed-in student, so there is no
+# cookie for a cross-site page to make the browser attach.
+@csrf_exempt
 @limiter.limit("240 per hour")
 def reminders_dispatch():
     """Called by an external scheduler, because this app has none.
@@ -16926,17 +17076,38 @@ def calendar_feed(token):
 @app.route("/api/calendar/feed", methods=["GET", "POST", "DELETE"])
 @login_required
 def calendar_feed_link():
-    """GET returns the link (creating one on first ask), POST rotates it,
-    DELETE turns the feed off entirely."""
+    """GET reads the link, POST creates one, POST {rotate:true} replaces it,
+    DELETE turns the feed off.
+
+    **The GET used to mint the token**, which is a GET that creates a
+    credential -- and the address in that URL IS the credential, which is why
+    `/calendar/feed/<token>.ics` is deliberately unauthenticated. Any page
+    anywhere could make a signed-in student's browser create one; the attacker
+    could not read the response, so nothing leaked, but a credential coming
+    into existence because somebody else asked is the wrong shape whatever the
+    consequence turns out to be, and CLAUDE.md already says visiting the
+    calendar must never mint one.
+
+    Creating and rotating are kept apart on purpose. They were the same POST,
+    which made "give me my link" indistinguishable from "replace my link" --
+    and replacing it stops every calendar already subscribed from updating,
+    silently, until the student pastes the new address in. So the create is
+    idempotent: asked twice, it returns the same address.
+    """
     if request.method == "DELETE":
         current_user.calendar_token = ""
         db.session.commit()
         return jsonify({"ok": True, "url": ""})
-    if request.method == "POST":
+
+    rotate = bool((request.get_json(silent=True) or {}).get("rotate"))
+    if request.method == "POST" and rotate:
         current_user.calendar_token = secrets.token_urlsafe(24)
         db.session.commit()
-    token = _calendar_token(current_user, create=True)
-    return jsonify({"ok": True, "url": url_for("calendar_feed", token=token, _external=True)})
+
+    token = _calendar_token(current_user, create=(request.method == "POST"))
+    return jsonify({"ok": True, "rotated": rotate,
+                    "url": (url_for("calendar_feed", token=token, _external=True)
+                            if token else "")})
 
 
 def _known_brightspace_home(user_id):
@@ -17102,7 +17273,12 @@ def save_feed():
     return redirect(url_for("connect_brightspace"))
 
 
-@app.get("/sync")
+# POST, for the reason `/api/sync/auto` and `/api/tour` are: this fetches the
+# university's feed and writes deadlines, and a GET that changes something can
+# be fired by a link, an <img> tag or a crawler. It was reachable as
+# `<a href="/sync">`, so any page anywhere could make a signed-in student's
+# browser spend a network call on Carleton and rewrite their calendar.
+@app.post("/sync")
 @login_required
 def sync_now():
     try:
@@ -17316,6 +17492,7 @@ def analyze_outline_generic():
     })
 
 @app.route("/api/sync/file", methods=["POST"])
+@csrf_exempt   # bearer token, no cookie
 def sync_course_file():
     user = _extension_user_from_request()
     if not user:
@@ -17526,7 +17703,14 @@ def _inject_contact():
             # ever read one source. See `_last_sync_seen`.
             "sync_seen": _last_sync_seen(),
             "extension_url": EXTENSION_URL,
-            "extension_zip": EXTENSION_ZIP_AVAILABLE}
+            "extension_zip": EXTENSION_ZIP_AVAILABLE,
+            # Minted here rather than per route for exactly the reason
+            # `sync_seen` is: four shells carry the meta tag that the fetch
+            # shim reads, nine forms carry the hidden field, and not one of
+            # their routes should have to remember to pass it. Calling
+            # `_csrf_token()` on every render is also what guarantees a freshly
+            # loaded page always has a token that matches the session.
+            "csrf_token": _csrf_token()}
 
 
 # ============================
@@ -18474,6 +18658,7 @@ def canvas_auto_sync():
 
 
 @app.route("/api/canvas/ingest", methods=["POST"])
+@csrf_exempt   # bearer token, no cookie
 def canvas_ingest():
     """Take Canvas payloads the extension fetched through the browser session.
 
@@ -18572,6 +18757,12 @@ def public_analyzer():
 
 
 @app.route("/api/public/analyze-outline", methods=["POST"])
+# Unauthenticated, writes nothing to any account, and it is the shop window: a
+# stranger with the tab open since yesterday has to get an analysis rather than
+# "reload the page". Bounded by PUBLIC_ANALYSES_PER_IP and by the daily count
+# in the database, which is what protects the bill here. A CSRF token would
+# protect nothing, because there is no session worth forging.
+@csrf_exempt
 @limiter.limit(PUBLIC_ANALYSES_PER_IP)
 def public_analyze_outline():
     """One Gemini call, no account, nothing written down.

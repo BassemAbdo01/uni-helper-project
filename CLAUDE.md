@@ -73,6 +73,73 @@ Session and remember-me cookies are Secure in production, HttpOnly, SameSite
 Lax, with a 14-day lifetime. `SESSION_COOKIE_SECURE` has to be switched off for
 tests because the test client speaks http; `tests/conftest.py` does that.
 
+## SameSite was a defence we hoped for, not a check we made
+
+`SESSION_COOKIE_SAMESITE = "Lax"` was the only thing standing between a
+signed-in student and any page on the internet. Lax is real protection and it
+is not sufficient on its own, in three separate ways:
+
+- **it deliberately allows a cross-site top-level GET.** So every
+  state-changing GET was forgeable by a link or an `<img>` tag. `/logout` was
+  one (`<img src="https://nexora/logout">` signed a student out) and `/sync`
+  was the worse one: it fetched the university's feed and rewrote their
+  deadlines, reachable as an ordinary `<a href="/sync">`.
+- **a browser that does not implement it has no defence at all**, and the
+  server cannot know which browser it is talking to.
+- **it is same-SITE, not same-origin.**
+
+So the token is the check Nexora makes itself. One per session, compared with
+`hmac.compare_digest`, required on every method that is not GET/HEAD/OPTIONS/
+TRACE, and **rotated on every sign-in and sign-out** -- Flask-Login does not
+clear the session, so an anonymous visitor's token would otherwise go on being
+the token for the account they signed into.
+
+**The header is added once, by wrapping `fetch`** (`static/nexora-csrf.js`,
+loaded from `<head>` in all five shells). There are ~70 `fetch` calls across
+twelve templates; adding a header at each is seventy chances to forget one, and
+the symptom of forgetting is a feature that silently 400s, which reads as the
+Save button doing nothing. Same reasoning as `ai_limit` being a decorator and
+the rail's links being one include. The shim only ever sends to our own origin,
+because the token is a credential. The nine ordinary HTML forms carry a hidden
+Jinja field instead, so logging in and out works with JavaScript off entirely.
+
+**`csrf_exempt` is a claim about how a route authenticates, not a
+convenience.** Eight routes carry it: the six the extension calls with a bearer
+token (no cookie, so nothing to forge, and the extension has no page of ours to
+read a token from), `/api/reminders/dispatch` (external cron, no session), and
+`/api/public/analyze-outline` (unauthenticated, writes to no account, and a
+stranger with yesterday's tab open must get an analysis rather than "reload the
+page"). `tests/test_csrf.py` checks that claim against the code -- a route on
+the exempt list that does not read a bearer token, or sits behind
+`@login_required`, fails the suite.
+
+**`NEXORA_CSRF_ENABLED` is off for the test suite**, which posts to hundreds of
+routes with no browser in front of it -- the `SESSION_COOKIE_SECURE` problem
+again. `tests/test_csrf.py` switches it back on for its own module, because a
+protection whose only appearance in a suite is being turned off is not tested.
+
+Two things found by driving it rather than reading it:
+
+- **`/api/calendar/feed`'s GET minted the feed token.** A GET that creates a
+  credential -- and the address in that URL *is* the credential, which is why
+  the `.ics` route is deliberately unauthenticated. CLAUDE.md already said
+  visiting the calendar must never mint one; the calendar's own Sync button
+  was doing it on a GET. Creating is a POST now.
+- **Creating and rotating that token were the same POST**, so "give me my
+  link" and "replace my link" were one request -- and replacing it stops every
+  calendar already subscribed from updating, silently, until the student pastes
+  the new address in. The create is idempotent; rotating takes
+  `{"rotate": true}`.
+
+**48 tests failed on the change, and every one of them was the suite relying on
+exactly the defect.** Thirty-nine of them signed a client out with
+`client.get("/logout")` -- so after the fix they stayed signed in, and a test
+named "another student's timetable is untouchable" was quietly asserting that
+a student cannot reach their OWN timetable. The rest asked for the calendar
+feed link with a GET and got `""`. Both now do it the way a browser does, and
+the failures are the best evidence available that the GET really was doing the
+work: a suite that could sign out by accident is a suite an `<img>` tag could.
+
 Rate limits come from Flask-Limiter keyed on the account when signed in, on the
 **extension's bearer token** when one is presented, and on the address
 otherwise. The token key matters: the extension carries no session, so every

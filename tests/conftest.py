@@ -10,6 +10,13 @@ exercises the SECRET_KEY requirement and the hardened cookie settings rather
 than the developer defaults. The one production setting that has to be undone
 is SESSION_COOKIE_SECURE: the test client speaks http, so a Secure-only cookie
 would never come back and every logged-in test would fail for the wrong reason.
+
+NEXORA_CSRF_ENABLED is undone for the same class of reason: the token is
+carried by a `<meta>` tag the browser reads and a `fetch` wrapper that reads
+it, and the test client is neither. Every POST in this suite would fail for a
+reason that has nothing to do with what it tests. `tests/test_csrf.py` switches
+it back on for its own module and drives the real thing -- a protection whose
+only appearance in the suite is being turned off is not tested at all.
 """
 
 import os
@@ -58,7 +65,7 @@ def client():
     nexora.app.config.update(
         TESTING=True,
         SESSION_COOKIE_SECURE=False,   # test client is http-only
-        WTF_CSRF_ENABLED=False,
+        NEXORA_CSRF_ENABLED=False,     # no browser here to carry the token
     )
     nexora.limiter.enabled = False
 

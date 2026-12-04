@@ -44,7 +44,8 @@
     <p class="lede">Who Nexora thinks you are, and where the rest of your settings live.</p>
   </div>
   <div class="actions">
-    <form id="logoutForm" method="post" action="{{ url_for('logout') }}" hidden></form>
+    <form id="logoutForm" method="post" action="{{ url_for('logout') }}" hidden>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"></form>
     <button class="btn danger" type="submit" form="logoutForm">Log out</button>
   </div>
 </div>

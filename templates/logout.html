@@ -1,0 +1,20 @@
+{% extends "auth_base.html" %}
+{% block title %}Log out — Nexora{% endblock %}
+
+{# Where an old /logout bookmark lands. The GET used to sign the student out,
+   which any page on the internet could trigger with a single <img> tag; this
+   asks instead, and the POST below carries the CSRF token. #}
+{% block body %}
+  <p class="eyebrow">Nexora</p>
+  <h1>Log out of <em>Nexora</em>?</h1>
+  <p class="sub">You are signed in as {{ current_user.name or current_user.email }}.
+    Nothing is synced or deleted by logging out — your courses, marks and plan
+    are all still here when you come back.</p>
+  <form method="POST" action="{{ url_for('logout') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Log out</button>
+  </form>
+  <div class="foot">
+    <span><a href="{{ url_for('home') }}">Stay signed in and go to my dashboard</a></span>
+  </div>
+{% endblock %}

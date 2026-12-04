@@ -10,6 +10,7 @@
   {% if error %}<div class="note bad">{{ error }}</div>{% endif %}
 
   <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="field">
       <label for="name">Your name</label>
       <input id="name" name="name" type="text" autocomplete="name"

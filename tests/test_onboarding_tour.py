@@ -79,7 +79,7 @@ def test_it_stays_away_for_a_second_browser(client):
     import app as nexora
     signup(client)
     client.post("/api/tour")
-    client.get("/logout")
+    client.post("/logout")
     client.post("/login", data={"email": "new@carleton.ca",
                                 "password": "correct-horse-battery"})
     assert not tour_on(client)
@@ -104,7 +104,7 @@ def test_the_profile_page_offers_to_replay_it(client):
 def test_one_students_choice_does_not_affect_another(client):
     signup(client, email="first@carleton.ca")
     client.post("/api/tour")
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="second@carleton.ca")
     assert tour_on(client)
 

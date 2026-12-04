@@ -242,7 +242,7 @@ def test_one_student_cannot_see_another_students_canvas(client, monkeypatch):
                         lambda base, token, path, params=None: ({"id": 7, "name": "First"}, ""))
     client.post("/api/canvas/connect", json={"base_url": "canvas.school.edu",
                                              "token": "1234~" + "x" * 40})
-    client.get("/logout")
+    client.post("/logout")
 
     signup(client, email="second@carleton.ca")
     page = client.get("/connect-canvas").get_data(as_text=True)
@@ -909,9 +909,9 @@ def test_one_students_key_cannot_import_into_another_account(client):
     import app as nexora
     signup(client, email="first.canvas@carleton.ca")
     first = extension_token(client)
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="second.canvas@carleton.ca")
-    client.get("/logout")
+    client.post("/logout")
 
     client.post("/api/canvas/ingest", json=ingest_body(),
                 headers={"Authorization": f"Bearer {first}"})

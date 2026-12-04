@@ -119,7 +119,7 @@ def test_another_students_timetable_is_untouchable(client):
     signup(client, email="owner2@carleton.ca")
     block_id = client.post("/api/timetable", json={
         "label": "Lab", "weekday": "monday", "start": "09:00", "end": "10:00"}).get_json()["block"]["id"]
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="intruder2@carleton.ca")
     assert client.post(f"/api/timetable/{block_id}", json={"start": "08:00"}).status_code == 404
     assert client.delete(f"/api/timetable/{block_id}").status_code == 404
@@ -397,7 +397,7 @@ def test_one_students_plan_is_never_anothers(client):
     signup(client, email="mine@carleton.ca")
     seed_week("mine@carleton.ca", work=[("My essay", "BIOL1103", 6, "due")])
     generate(client)
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="theirs@carleton.ca")
     assert client.get("/api/study-plan").get_json()["sessions"] == []
 

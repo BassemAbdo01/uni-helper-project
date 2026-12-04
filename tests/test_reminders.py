@@ -389,7 +389,7 @@ def test_opening_a_reminder_to_edit_it_keeps_it_a_reminder():
 def test_the_feed_gives_a_reminder_an_alarm_so_a_phone_notifies(student):
     import app as nexora
     make_reminder(student, date.today() + timedelta(days=6), "14:30")
-    url = student.get("/api/calendar/feed").get_json()["url"]
+    url = student.post("/api/calendar/feed").get_json()["url"]
     body = student.get("/" + url.split("/", 3)[3]).get_data(as_text=True)
 
     assert "BEGIN:VALARM" in body
@@ -402,7 +402,7 @@ def test_the_feed_gives_a_reminder_an_alarm_so_a_phone_notifies(student):
 def test_an_all_day_reminder_alarms_in_the_morning_not_at_midnight(student):
     import app as nexora
     make_reminder(student, date.today() + timedelta(days=6), time_raw="")
-    url = student.get("/api/calendar/feed").get_json()["url"]
+    url = student.post("/api/calendar/feed").get_json()["url"]
     body = student.get("/" + url.split("/", 3)[3]).get_data(as_text=True)
     assert "TRIGGER:PT%dH" % nexora.REMINDER_DEFAULT_HOUR in body
 
@@ -413,6 +413,6 @@ def test_an_exam_gets_no_alarm(student):
     student.post("/api/events", json={"title": "Midterm 1", "kind": "exam",
                                       "date": (date.today() + timedelta(days=6)).isoformat(),
                                       "course": "BIOL1103", "time": "14:30"})
-    url = student.get("/api/calendar/feed").get_json()["url"]
+    url = student.post("/api/calendar/feed").get_json()["url"]
     body = student.get("/" + url.split("/", 3)[3]).get_data(as_text=True)
     assert "BEGIN:VALARM" not in body

@@ -53,7 +53,7 @@ def test_visiting_the_calendar_does_not_mint_a_feed_token(client, signed_in):
 
 
 def test_pressing_sync_creates_the_feed_through_the_shared_route(client, signed_in):
-    data = client.get("/api/calendar/feed").get_json()
+    data = client.post("/api/calendar/feed").get_json()
     assert data["ok"] and "/calendar/feed/" in data["url"] and data["url"].endswith(".ics")
     token = _user(signed_in).calendar_token
     assert token and token in data["url"]
@@ -64,7 +64,7 @@ def test_pressing_sync_creates_the_feed_through_the_shared_route(client, signed_
 
 
 def test_an_existing_address_is_shipped_with_the_page(client, signed_in):
-    url = client.get("/api/calendar/feed").get_json()["url"]
+    url = client.post("/api/calendar/feed").get_json()["url"]
     html = client.get("/calendar").get_data(as_text=True)
     assert "showSyncLinks(" in html and url in html
 

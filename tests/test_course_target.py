@@ -191,7 +191,7 @@ def test_a_target_is_private_to_the_account(client):
     """One row per (account, course), and nobody else's."""
     seed(client, {"Assignments": 80})
     client.post(f"/api/course/{COURSE}/target", json={"target": 90})
-    client.get("/logout")
+    client.post("/logout")
     other = seed(client, {"Assignments": 40}, email="other-target@carleton.ca")
     assert result(other)["target_saved"] is False
 

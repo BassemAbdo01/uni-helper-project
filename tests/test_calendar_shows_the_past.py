@@ -186,5 +186,5 @@ def test_the_grid_marks_today_on_the_students_clock_not_the_servers(client):
         # The default month is the student's month, so their today is in it.
         assert marked == [expected.isoformat()], (zone, marked, expected)
         seen[zone] = marked[0]
-        client.get("/logout")
+        client.post("/logout")
     assert seen["Pacific/Kiritimati"] != seen["Pacific/Niue"], seen

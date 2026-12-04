@@ -107,7 +107,7 @@ def test_another_students_courses_are_never_listed(client):
             id=uuid4().hex, user_id=user.id, course_code="PRIV1000",
             course_name="Private course", term="Fall 2026"))
         nexora.db.session.commit()
-    client.get("/logout")
+    client.post("/logout")
     signup(client, email="two@carleton.ca")
     assert "PRIV1000" not in client.get("/grade-calculator").get_data(as_text=True)
 

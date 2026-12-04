@@ -74,10 +74,10 @@ def test_a_token_only_writes_into_its_own_account(client):
     import app as nexora
     signup(client, email="first@carleton.ca")
     first_token = client.post("/api/sync/extension-key").get_json()["token"]
-    client.get("/logout")
+    client.post("/logout")
 
     signup(client, email="second@carleton.ca")
-    client.get("/logout")
+    client.post("/logout")
 
     client.post("/api/sync/courses", json={"courses": COURSES}, headers=auth(first_token))
     with nexora.app.app_context():
