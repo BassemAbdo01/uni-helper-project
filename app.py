@@ -12010,7 +12010,117 @@ def _course_target(user_id, course):
             "label": f"{letter} ({value:g}%)" if letter else f"{value:g}%"}
 
 
-def _compute_official_result(user_id, course, target=None, assumed_other_average=100.0):
+_WHAT_IF_MAX_MARKS = 60
+
+
+def _what_if_overrides(marks):
+    """Read a what-if request into `_hypothetical_rows`' shape.
+
+    Returns (overrides, error). A mark Nexora cannot read is an ERROR, never
+    a silently dropped one: the whole value of this panel is that the student
+    can trust the figure to be the answer to the question they asked, and an
+    ignored input gives them the right answer to a different one.
+
+    A blank score means "suppose this were not marked", which is a legitimate
+    thing to ask and the opposite of `missed` -- `missed` is the student
+    saying they did not write it, which opens a missed-assessment scheme, and
+    "not marked yet" must never do that. `_evaluate_pass_rules`' distinction,
+    one layer out.
+    """
+    if not isinstance(marks, list):
+        return None, "Nexora could not read the marks to try."
+    if len(marks) > _WHAT_IF_MAX_MARKS:
+        return None, "That is more assessments than any course has."
+    out = {}
+    for item in marks:
+        if not isinstance(item, dict):
+            return None, "Nexora could not read one of the marks to try."
+        name = str(item.get("name") or "").strip()
+        if not name:
+            return None, "Every mark to try has to say which assessment it is."
+        key = re.sub(r'[^a-z0-9]+', ' ', name.lower()).strip()
+        if not key:
+            return None, "Every mark to try has to say which assessment it is."
+        # The key is lowercased and stripped of punctuation so "Final Exam"
+        # finds "final exam"; what gets SAID back has to be the student's own
+        # words. "Assuming final exam 62/100" reads as Nexora having matched
+        # something else, on the one line whose job is proving it did not.
+        edit = {"name": name}
+        raw = item.get("score")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            edit["score"] = None
+        else:
+            try:
+                edit["score"] = float(raw)
+            except (TypeError, ValueError):
+                return None, "“%s” is not a mark Nexora can read for %s." % (raw, name)
+        raw_max = item.get("max")
+        if raw_max is not None and not (isinstance(raw_max, str) and not raw_max.strip()):
+            try:
+                out_of = float(raw_max)
+            except (TypeError, ValueError):
+                return None, "“%s” is not a maximum Nexora can read for %s." % (raw_max, name)
+            if out_of <= 0:
+                return None, "%s cannot be out of %s." % (name, raw_max)
+            edit["max_score"] = out_of
+        if "missed" in item:
+            edit["missed"] = bool(item.get("missed"))
+        out[key] = edit
+    return out, None
+
+
+def _hypothetical_rows(rows, overrides):
+    """The student's grade rows with some marks replaced, saving nothing.
+
+    **Transient `GradeEntry` objects, never added to a session.** The obvious
+    implementation is to set `row.score` on the real rows, compute, and roll
+    back -- and it is the one thing this must not do. `_compute_official_result`
+    runs several queries, every one of which autoflushes, so a mutated
+    persistent row is WRITTEN before the function returns and the rollback
+    comes too late. A what-if that silently saves the mark it was asked to
+    imagine is the worst bug this feature could have: the student would be
+    shown a grade built on work they have not done, on the page whose whole
+    job is being right about marks.
+
+    A copy is also what makes the answer honest. The engine is untouched --
+    the same function, the same rules, the same arithmetic -- and the only
+    difference between the real result and the hypothetical one is the marks
+    it was handed.
+
+    `overrides` is keyed on the component key `_grade_row_map` uses, so a
+    caller may name a component rather than hold its row id.
+
+    **An overridden row stops being LMS-owned**, and that is not a detail.
+    `_component_records` reads a `brightspace`/`canvas` row's figure from the
+    SYNCED items rather than from `score`, so without this the pass rules and
+    the per-component breakdown would go on answering from the real marks
+    while the options answered from the imagined one -- two numbers for one
+    student, which is the failure this whole file is about.
+    """
+    out = []
+    for row in rows:
+        key = re.sub(r'[^a-z0-9]+', ' ', str(row.name or '').lower()).strip()
+        copy = GradeEntry(
+            id=row.id, user_id=row.user_id, course_full=row.course_full,
+            name=row.name, weight=row.weight, score=row.score,
+            max_score=row.max_score, category=row.category,
+            missed=row.missed, notes=row.notes, source=row.source,
+            lms_uid=row.lms_uid)
+        edit = overrides.get(key)
+        if edit is not None:
+            if "score" in edit:
+                copy.score = edit["score"]
+            if edit.get("max_score") is not None:
+                copy.max_score = edit["max_score"]
+            if "missed" in edit:
+                copy.missed = bool(edit["missed"])
+            copy.source = ""
+        out.append(copy)
+    return out
+
+
+def _compute_official_result(user_id, course, target=None, assumed_other_average=100.0,
+                             hypothetical=None):
     """Single source of truth for a student's official grade, pass/fail
     status, and pass-rule results for a course.
 
@@ -12039,6 +12149,12 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     if target is None: target=aim['target']
     else: aim={'target':float(target),'letter':'','saved':False,'label':f"{float(target):g}%"}
     rows=GradeEntry.query.filter_by(user_id=user_id,course_full=course).all()
+    # A what-if swaps the marks and nothing else: same function, same rules,
+    # same arithmetic, so the hypothetical answer and the real one cannot be
+    # produced by two different engines. See `_hypothetical_rows` for why it
+    # is copies rather than a mutate-and-roll-back.
+    if hypothetical:
+        rows=_hypothetical_rows(rows,hypothetical)
     profile=CourseOutlineProfile.query.filter_by(user_id=user_id,course_full=course).first()
     try: analysis=json.loads(profile.grading_json or '{}') if profile else {}
     except Exception: analysis={}
@@ -12219,6 +12335,61 @@ def grade_outcomes(course_code):
         payload={'error':message}
         if confirmation_required: payload['confirmation_required']=True
         return jsonify(payload),status
+    return jsonify(result)
+
+
+@app.route("/api/course/<course_code>/what-if", methods=["POST"])
+@login_required
+def course_what_if(course_code):
+    """"Suppose I get 62 on the final" -- answered, and never written down.
+
+    Until this existed the only way to ask was to TYPE the mark into the grade
+    sheet, which saves as you type. So a student trying a number either
+    remembered to clear it or left Nexora reporting a grade built on work they
+    have not done -- on every screen, including the dashboard card and the
+    study planner, for the rest of term. The feature is the restraint: the
+    same engine, the same rules, and nothing persisted.
+
+    POST because it carries a body and is not cacheable; it writes nothing, so
+    there is no `requires_active` on it either -- an expired account keeps
+    reading what it already has, and this reads.
+
+    No `ai_limit`: no model runs. It is `_compute_official_result` over a
+    different set of numbers, which is a database read and some arithmetic.
+    """
+    course = _normalize_course_code(course_code)
+    data = request.get_json(silent=True) or {}
+    overrides, problem = _what_if_overrides(data.get("marks") or [])
+    if problem:
+        return jsonify({"error": problem}), 400
+    if not overrides:
+        return jsonify({"error": "Pick at least one mark to try."}), 400
+    raw = data.get("target")
+    if raw is None or raw == "":
+        target = None
+    else:
+        try:
+            target = max(0.0, min(100.0, float(raw)))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Enter a valid target percentage."}), 400
+    result, error = _compute_official_result(current_user.id, course, target=target,
+                                             hypothetical=overrides)
+    if error:
+        message, status, confirmation_required = error
+        payload = {"error": message}
+        if confirmation_required:
+            payload["confirmation_required"] = True
+        return jsonify(payload), status
+    # The caller is told what Nexora actually assumed, not only what it
+    # concluded. A misread input would otherwise look exactly like a
+    # surprising answer -- the reason `/api/study-plan/ask` returns
+    # `understood` and the calendar's image reader returns what it read.
+    result["hypothetical"] = True
+    result["assumed"] = [{"component": edit.get("name") or key,
+                          "score": edit.get("score"),
+                          "max": edit.get("max_score"),
+                          "missed": edit.get("missed")}
+                         for key, edit in overrides.items()]
     return jsonify(result)
 
 

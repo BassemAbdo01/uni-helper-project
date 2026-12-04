@@ -133,6 +133,48 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 .need .targetrow label{margin-bottom:7px}
 .need .answer{margin:16px 0 0;font-size:15px;line-height:1.6;color:var(--fg-2)}
 
+/* The what-if rows. A box per component, empty, with the real mark as the
+   placeholder so the student can see what they are replacing without it
+   being submitted by accident -- a prefilled value would be sent on every
+   run, and "I only changed the final" would quietly be a whole new sheet. */
+.wifrows{display:grid;gap:8px;margin:14px 0 0}
+.wifrow{display:grid;grid-template-columns:minmax(0,1fr) 78px 12px 78px auto;gap:8px;
+  align-items:center}
+@media (max-width:620px){
+  .wifrow{grid-template-columns:minmax(0,1fr) 64px 10px 64px;row-gap:4px}
+  .wifrow .skip{grid-column:1/-1;justify-self:start}
+}
+/* "Suppose I do not write this" is a different question from "suppose I get
+   40", and only the flag opens a missed-assessment scheme. An empty box is
+   neither -- it is "suppose this were not marked yet". */
+.wifrow .skip{padding:6px 9px;border-radius:999px;border:1px solid var(--line-2);
+  background:transparent;color:var(--fg-3);font:inherit;font-size:11px;cursor:pointer;
+  white-space:nowrap}
+.wifrow .skip:hover{color:var(--fg-2);border-color:var(--line-1)}
+.wifrow .skip[aria-pressed="true"]{background:var(--surface-4);color:var(--fg);
+  border-color:var(--accent)}
+.wifrow.isskip input{opacity:.4}
+.wifrow .nm{min-width:0;overflow-wrap:anywhere;font-size:13.5px;color:var(--fg-2)}
+.wifrow .nm small{display:block;font-size:11px;color:var(--fg-3)}
+.wifrow input{width:100%;padding:8px 9px;border-radius:5px;border:1px solid var(--line-2);
+  background:var(--surface-3);color:var(--fg);font:inherit;font-size:13.5px}
+.wifrow .sep{text-align:center;color:var(--fg-3)}
+.wifacts{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+/* Dashed, because the figure inside it is not a fact about this student.
+   Everything else on this page is. */
+.wifout{margin-top:15px;border:1px dashed var(--line-2);border-radius:9px;
+  padding:14px 15px;background:var(--surface-3)}
+.wifout[hidden]{display:none}
+.wifout .k{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--fg-3);margin-bottom:8px}
+.wifout .figure{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.wifout .figure .tag{font-family:var(--mono);font-size:10px;letter-spacing:.12em;
+  padding:3px 7px;border-radius:4px;border:1px solid var(--line-2);color:var(--fg-2)}
+.wifout .figure .num{font-size:26px}
+.wifout .figure .num small{font-size:13px;color:var(--fg-3)}
+.wifout p{margin:9px 0 0;font-size:13px;line-height:1.6;color:var(--fg-2)}
+.wifout .assumed{color:var(--fg-3);font-size:12.5px}
+
 /* The reviser's preview. `fixwarn` is deliberately loud: it is the only
    thing standing between a mistyped sentence and a rewritten grading scheme. */
 .fixwarn{border:1px solid var(--red,#e06c6c);border-radius:10px;padding:10px 12px;margin:0 0 12px}
@@ -376,6 +418,28 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
           </div>
           <p class="note" id="targetState" hidden></p>
           <p class="answer" id="needAnswer"></p>
+        </div>
+      </div>
+
+      <!-- "Suppose I get 62 on the final." Until this existed the only way to
+           ask was to type 62 into the boxes above, which save as you type --
+           so a student either remembered to clear it or left Nexora reporting
+           a grade built on work they have not done, on every screen, for the
+           rest of term. The box beside "What do I need on the rest?" because
+           they are the two halves of the same question. -->
+      <div class="askrow">
+        <button class="btn quiet" id="whatIfBtn" type="button" aria-expanded="false"
+                aria-controls="whatIf">What if I get…?</button>
+
+        <div class="need" id="whatIf" hidden>
+          <p class="note">Put a mark you want to imagine beside any assessment.
+            <b>Nothing here is saved</b> — your real marks above do not move.</p>
+          <div class="wifrows" id="whatIfRows"></div>
+          <div class="wifacts">
+            <button class="btn" id="whatIfRun" type="button">Show me the result</button>
+            <button class="btn quiet" id="whatIfClear" type="button">Clear</button>
+          </div>
+          <div class="wifout" id="whatIfOut" hidden></div>
         </div>
       </div>
 
@@ -669,6 +733,14 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     byHand = false;
     setCourseState('');
     $('policyPanel').hidden = true;
+    // A what-if belongs to the course it was asked about. Left on screen
+    // after the picker moves, it is a figure about a course nobody is
+    // looking at -- and it carries no course name, so nothing would say so.
+    $('whatIf').hidden = true;
+    $('whatIfOut').hidden = true;
+    $('whatIfOut').replaceChildren();
+    $('whatIfBtn').textContent = 'What if I get…?';
+    $('whatIfBtn').setAttribute('aria-expanded', 'false');
 
     const link = $('openWorkspace');
     link.hidden = !course;
@@ -764,6 +836,16 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     if (!has) $('amend').hidden = true;
     if (has) $('onFile').textContent = course + "'s outline is on file. Your marks below are saved as you type.";
     if (!has) { $('need').hidden = true; $('askBtn').textContent = 'What do I need on the rest?'; $('askBtn').setAttribute('aria-expanded', 'false'); }
+    /* The what-if folds away with it, and its OUTPUT goes too: a
+       hypothetical grade left on screen after the course changed underneath
+       it is a number about nobody. */
+    if (!has) {
+      $('whatIf').hidden = true;
+      $('whatIfOut').hidden = true;
+      $('whatIfOut').replaceChildren();
+      $('whatIfBtn').textContent = 'What if I get…?';
+      $('whatIfBtn').setAttribute('aria-expanded', 'false');
+    }
   }
   $('byHand').onclick = () => {
     if (!course) { intakeStatus('Pick a course first.', 'bad'); return; }
@@ -1317,6 +1399,171 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     if (opening) { answerNeed(); $('targetGrade').focus(); }
   };
   $('targetGrade').oninput = () => answerNeed();
+
+  /* ---- "what if I get 62 on the final" ----
+     The other half of the question above: that one answers what you NEED,
+     this one answers what HAPPENS. It had no home at all, because the only
+     place to type a mark on this page saves it, and a student trying a
+     number either remembered to clear it or left Nexora reporting a grade
+     built on work they have not done.
+
+     The arithmetic is `/what-if`, which is `_compute_official_result` over a
+     different set of marks -- the same engine, so the hypothetical figure
+     and the real one above it cannot be produced by two different rules.
+     The DISPLAY is `window.NexoraStanding` for the same reason. */
+  function whatIfRows() {
+    const box = $('whatIfRows');
+    box.replaceChildren();
+    for (const c of components) {
+      const row = el('div', 'wifrow');
+      const name = el('span', 'nm', c.name);
+      const real = c.missed ? 'you marked this missed'
+        : (c.earned === '' || c.earned == null ? 'not marked yet'
+           : `now ${c.earned}/${c.outOf}`);
+      name.appendChild(el('small', null, `${c.weight}% of the course · ${real}`));
+      const earned = document.createElement('input');
+      earned.type = 'number';
+      earned.step = 'any';
+      earned.placeholder = c.earned === '' || c.earned == null ? '—' : String(c.earned);
+      earned.setAttribute('aria-label', `Mark to imagine for ${c.name}`);
+      earned.dataset.name = c.name;
+      earned.className = 'wif-earned';
+      const outOf = document.createElement('input');
+      outOf.type = 'number';
+      outOf.step = 'any';
+      outOf.placeholder = String(c.outOf ?? 100);
+      outOf.setAttribute('aria-label', `Out of, for ${c.name}`);
+      outOf.className = 'wif-out';
+      /* The server has always taken `missed`, and only that flag opens a
+         missed-assessment scheme -- an empty box means "suppose this were
+         not marked yet", which must never do it. Without this control the
+         one question a conditional scheme exists to answer had no way in. */
+      const skip = document.createElement('button');
+      skip.type = 'button';
+      skip.className = 'skip';
+      // Not 'I missed this' -- that is the sheet's own button, and it is a
+      // FACT the student is recording. This one is a question.
+      skip.textContent = 'If I miss it';
+      skip.setAttribute('aria-pressed', 'false');
+      skip.setAttribute('aria-label', `Suppose I do not write ${c.name}`);
+      skip.title = 'Suppose I do not write this at all. Only this can open a '
+        + '"missed assessment" grading scheme.';
+      skip.onclick = () => {
+        const on = skip.getAttribute('aria-pressed') !== 'true';
+        skip.setAttribute('aria-pressed', String(on));
+        row.classList.toggle('isskip', on);
+        earned.disabled = on;
+        outOf.disabled = on;
+        if (on) { earned.value = ''; outOf.value = ''; }
+      };
+      row.append(name, earned, el('span', 'sep', '/'), outOf, skip);
+      box.appendChild(row);
+    }
+  }
+
+  function whatIfPayload() {
+    const marks = [];
+    for (const input of $('whatIfRows').querySelectorAll('.wif-earned')) {
+      const row = input.closest('.wifrow');
+      if (row.querySelector('.skip').getAttribute('aria-pressed') === 'true') {
+        // No score at all: "I did not write it" is the whole of the claim,
+        // and a number beside it would contradict itself.
+        marks.push({name: input.dataset.name, score: null, missed: true});
+        continue;
+      }
+      const value = input.value.trim();
+      if (value === '') continue;
+      const outOf = row.querySelector('.wif-out').value.trim();
+      marks.push({
+        name: input.dataset.name,
+        score: Number(value),
+        // Blank means "out of whatever it is already", which is what the
+        // placeholder says. Sending the placeholder instead would make every
+        // untouched denominator a deliberate answer.
+        max: outOf === '' ? (row.querySelector('.wif-out').placeholder || null)
+                          : Number(outOf),
+      });
+    }
+    return marks;
+  }
+
+  async function runWhatIf() {
+    const out = $('whatIfOut');
+    const marks = whatIfPayload();
+    out.hidden = false;
+    out.replaceChildren(el('p', null, 'Working it out…'));
+    if (!marks.length) {
+      out.replaceChildren(el('p', null,
+        'Put a mark beside at least one assessment and Nexora will tell you '
+        + 'where that leaves you.'));
+      return;
+    }
+    let data;
+    try {
+      data = await readResponse(await fetch(
+        `/api/course/${encodeURIComponent(course)}/what-if`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({marks, target: Number($('targetGrade').value) || null}),
+        }));
+    } catch (err) {
+      out.replaceChildren(el('p', 'assumed', err.message));
+      return;
+    }
+    const note = window.NexoraStanding.standingNote(data);
+    const figure = el('div', 'figure');
+    figure.appendChild(el('span', 'tag', data.official_status || 'INCOMPLETE'));
+    const num = el('span', 'num');
+    num.innerHTML = window.NexoraStanding.headlineHtml(data, note);
+    figure.appendChild(num);
+    const pieces = [
+      el('span', 'k', 'If those marks came true'),
+      figure,
+      el('p', null, window.NexoraStanding.standingLine(data, note)),
+    ];
+    /* What Nexora ASSUMED, in its own words. A misread input otherwise looks
+       exactly like a surprising answer -- the reason `/api/study-plan/ask`
+       returns `understood`. */
+    const assumed = (data.assumed || []).map(a => {
+      /* "not written" and "not marked" are different claims and only the
+         first opens a missed-assessment scheme -- so the sentence has to
+         separate them too, or the student cannot tell which one Nexora
+         answered. `_evaluate_pass_rules`' distinction, said out loud. */
+      const shown = a.missed ? 'not written at all'
+        : a.score == null ? 'not marked'
+        : `${a.score}${a.max ? '/' + a.max : ''}`;
+      return `${a.component} ${shown}`;
+    });
+    if (assumed.length) {
+      pieces.push(el('p', 'assumed', `Assuming ${assumed.join(', ')}. `
+        + 'None of this is saved.'));
+    }
+    out.replaceChildren(...pieces);
+  }
+
+  $('whatIfBtn').onclick = () => {
+    const panel = $('whatIf');
+    const opening = panel.hidden;
+    panel.hidden = !opening;
+    $('whatIfBtn').setAttribute('aria-expanded', String(opening));
+    $('whatIfBtn').textContent = opening ? 'Hide' : 'What if I get…?';
+    // Built on open rather than kept in step with the sheet: the real marks
+    // are the placeholders, and a stale placeholder would describe a mark
+    // the student has since changed.
+    if (opening) whatIfRows();
+  };
+  $('whatIfRun').onclick = () => runWhatIf();
+  $('whatIfClear').onclick = () => {
+    for (const input of $('whatIfRows').querySelectorAll('input')) {
+      input.value = '';
+      input.disabled = false;
+    }
+    for (const skip of $('whatIfRows').querySelectorAll('.skip')) {
+      skip.setAttribute('aria-pressed', 'false');
+      skip.closest('.wifrow').classList.remove('isskip');
+    }
+    $('whatIfOut').hidden = true;
+    $('whatIfOut').replaceChildren();
+  };
 
   /* ---- the target this course is aimed at ----
      The box above is a hypothetical the student can type into freely. Saving

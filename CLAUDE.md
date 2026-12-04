@@ -2766,6 +2766,80 @@ the top, and the term is the group heading rather than a suffix on every row.
 Two screens grouping courses by different rules is the same class of bug as two
 screens disagreeing about a grade. Keep one definition.
 
+## Trying a mark without being stuck with it
+
+`POST /api/course/<code>/what-if`, and "What if I get…?" on the grade
+calculator. Every mark box on that page autosaves -- deliberately, so nobody
+loses a mark to a forgotten button -- and the cost was that **there was no way
+to ask a question.** A student wondering what 62 on the final would do had to
+type 62, read the answer, and remember to clear it. If they did not, Nexora
+went on reporting a grade built on work they have not done: on the dashboard
+card, in the study planner and in Ask as well as here, for the rest of term.
+
+**The feature is the restraint.** Same engine, same rules, nothing persisted.
+`_compute_official_result(..., hypothetical=overrides)` is the only addition
+to the engine -- two lines that swap the rows -- so a hypothetical figure and
+the real one above it cannot be produced by two different rules, and the
+DISPLAY goes through `window.NexoraStanding` for the same reason.
+`test_a_what_if_that_changes_nothing_matches_the_real_result` pins it from
+outside: override a mark with the value it already has and the whole payload
+must be identical.
+
+**The obvious implementation is the one that cannot be used.** Setting
+`row.score`, computing, and rolling back looks correct and is a write:
+`_compute_official_result` runs several queries and **every one of them
+autoflushes**, so the mutated persistent row reaches the database long before
+any rollback. `_hypothetical_rows` builds transient `GradeEntry` copies that
+are never added to a session.
+
+**And the behavioural test for that pinned nothing.** `test_a_what_if_writes_
+nothing_at_all` passed against a deliberately-wrong mutating version, because
+the Flask test client tears its session down with a rollback -- so the suite
+was undoing the very defect it was meant to catch.
+`test_a_what_if_leaves_nothing_for_a_later_commit_to_write` calls the engine
+inside an app context and then commits, and `test_the_copies_are_never_
+attached_to_a_session` pins the mechanism directly. Both were confirmed red
+against the mutating version before the real one went back. The identity-only
+dedupe key again: a test that passes either way pins nothing.
+
+**An overridden row stops being LMS-owned.** `_component_records` reads a
+`brightspace`/`canvas` row's figure from `SyncedGrade` rather than from
+`score`, so without clearing `source` the breakdown would answer from the real
+mark while the options answered from the imagined one -- two numbers for one
+student, by a new road. An untouched row keeps its owner.
+
+**A mark Nexora cannot read is an ERROR, never a dropped one.** The whole
+value of the panel is that the figure answers the question that was asked, and
+a silently ignored input gives the right answer to a different one. The
+message names the assessment, in **the student's own words** -- the match key
+is lowercased and stripped of punctuation so "Final Exam" finds "final exam",
+but "Assuming final exam 62/100" reads as Nexora having matched something
+else, on the one line whose whole job is proving that it did not.
+
+**"I did not write it" and "it is not marked yet" are different questions,
+and the panel has to be able to ask both.** An empty box means *suppose this
+were not marked*; only `missed` opens a missed-assessment scheme, which is the
+ELEC2501B rule one section over, asked before the exam rather than after it.
+The server took `missed` from the first commit and nothing reached it, which
+is dead code -- the row carries an "I miss this" toggle now, it clears and
+disables the boxes beside it because a number would contradict it, and the
+sentence says **"not written at all"** rather than "not marked".
+`_evaluate_pass_rules`' distinction, said out loud.
+
+No `ai_limit` and no `requires_active`: no model runs and nothing is written,
+so an expired account keeps reading what it already has. POST because it
+carries a body, and GET is refused.
+
+Two things found by driving it rather than reading it:
+
+- **the assumed line was lowercased**, as above.
+- **a blank "out of" is not an answer.** It means "out of whatever it is
+  already", which is what the placeholder says; sending the placeholder as a
+  value would make every untouched denominator a deliberate choice. The boxes
+  are also never pre-filled, for the same reason -- a prefilled value is sent
+  on every run, and "I only changed the final" would quietly be a whole new
+  sheet.
+
 ## The mark a course is aimed at
 
 `CourseTarget`, `_course_target`, and `_compute_official_result(target=None)`.
