@@ -83,12 +83,19 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       <div class="state {{ sync_status }}">
         <i></i>
         <div>
+          {# `sync_status` and `sync_message` describe the CALENDAR FEED, which
+             is the only thing that writes them. The headline is about the
+             account, so it may not be driven by the feed alone: an extension
+             user has no feed status at all and was being told they had never
+             synchronized while their courses sat on the dashboard. #}
           <strong>
-            {% if sync_status == 'success' %}Connected and synchronized
-            {% elif sync_status == 'error' %}Synchronization needs attention
+            {% if sync_status == 'error' %}Synchronization needs attention
+            {% elif sync_status == 'success' or last_sync_text != 'Never' %}Connected and synchronized
+            {% elif synced_courses %}Connected
             {% else %}Not synchronized yet{% endif %}
           </strong>
-          <span>{{ sync_message }}</span>
+          {% if sync_status != 'never' %}<span>{{ sync_message }}</span>{% endif %}
+          {% if synced_courses %}<span>{{ synced_courses }} course{{ '' if synced_courses == 1 else 's' }} imported.</span>{% endif %}
           <span>Last successful sync: {{ last_sync_text }}</span>
         </div>
       </div>

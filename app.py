@@ -21,11 +21,11 @@ from functools import wraps
 from uuid import uuid4
 from pathlib import Path
 
-from flask import Flask, render_template, request, redirect, url_for, jsonify, Response, send_file, session, abort
+from flask import Flask, render_template, request, redirect, url_for, jsonify, Response, send_file, session, abort, g
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import text, or_
+from sqlalchemy import text, or_, func
 from flask_login import (
     LoginManager,
     UserMixin,
@@ -1974,6 +1974,71 @@ def save_sync_result(status, message, successful=False):
         # path wrote it.
         current_user.last_sync = datetime.utcnow()
     db.session.commit()
+
+
+def _last_sync_seen(user=None):
+    """When ANY source last synced successfully, and whether there is data.
+
+    `User.last_sync` is written in exactly one place -- `save_sync_result` --
+    which only the `.ics` calendar-feed paths call. The Chrome extension's
+    `/api/sync/courses|content|grades` never touch it, and the Canvas token
+    sync writes `CanvasAccount.last_sync`, a different column on a different
+    table. The rail in `app_base.html` read `current_user.last_sync` alone, so
+    every student who connected the way the product actually tells them to was
+    shown "Not synced -- Nexora has no course data yet" on EVERY page, beside a
+    dashboard listing their courses, with a link inviting them to connect
+    again. The "37 courses in the extension, 11 on the dashboard" bug one
+    screen over: one screen contradicting another about the same fact.
+
+    Read rather than written, deliberately. Stamping `User.last_sync` from the
+    extension would repair the rail and break two other things: it is the
+    fallback `should_auto_sync` measures the feed interval from, and
+    `sync_status`/`sync_message` beside it describe the FEED. It would also
+    leave every existing account wrong until its next sync. Deriving it fixes
+    every row already in the database, which is the `file_ext` and
+    `_material_section` rule.
+
+    `last_sync_at` is stamped on failure too (`_record_sync_failure`), so the
+    success flag is what is filtered on -- the `last_sync_attempt` split. A
+    `partial` sync sets `last_sync_ok` False on purpose: it kept what it had
+    rather than replacing it, which is not a sync anyone should be told
+    succeeded.
+    """
+    user = user or (current_user if current_user.is_authenticated else None)
+    if user is None or not getattr(user, "id", None):
+        return {"at": None, "courses": 0}
+    cached = getattr(g, "_nexora_sync_seen", None)
+    if cached is not None and cached.get("_uid") == user.id:
+        return cached
+    stamps = [getattr(user, "last_sync", None)]
+    try:
+        newest, courses = db.session.query(
+            func.max(SyncedCourse.last_sync_at), func.count(SyncedCourse.id)
+        ).filter(SyncedCourse.user_id == user.id,
+                 SyncedCourse.last_sync_ok.is_(True)).first() or (None, 0)
+        # The count above only sees courses whose last sync went well, and
+        # "we hold your courses" is a different question from "the last sync
+        # worked". A student whose feed broke this morning still has a term of
+        # imported work and must not be told the app is empty.
+        held = db.session.query(func.count(SyncedCourse.id)).filter(
+            SyncedCourse.user_id == user.id).scalar() or 0
+    except Exception:                                          # noqa: BLE001
+        # The rail is chrome on every page in the app. It may never be the
+        # reason a page 500s.
+        app.logger.exception("Could not read the sync state for the rail")
+        newest, courses, held = None, 0, 0
+    stamps.append(newest)
+    try:
+        canvas = CanvasAccount.query.filter_by(user_id=user.id).first()
+        if canvas is not None:
+            stamps.append(canvas.last_sync)
+    except Exception:                                          # noqa: BLE001
+        pass
+    real = [s for s in stamps if s]
+    seen = {"_uid": user.id, "at": max(real) if real else None,
+            "courses": max(int(held or 0), int(courses or 0))}
+    g._nexora_sync_seen = seen
+    return seen
 
 
 # ============================
@@ -16849,7 +16914,14 @@ def start_here():
 @login_required
 def connect_brightspace():
     feed_url = load_feed_url()
-    last_sync = load_last_sync()
+    # "Where things stand" is a claim about the whole account, so it reads
+    # every source rather than `User.last_sync`, which only the calendar feed
+    # ever writes. A student who imported through the extension was told
+    # "Not synchronized yet -- Last successful sync: Never" on the page they
+    # opened to check, with their courses already in the app. Same defect as
+    # the rail; see `_last_sync_seen`.
+    seen = _last_sync_seen()
+    last_sync = seen["at"]
 
     # The student's clock, not the server's. See local_stamp.
     last_sync_text = local_stamp(last_sync, "%b %d, %Y at %I:%M %p") or "Never"
@@ -16858,6 +16930,7 @@ def connect_brightspace():
         "connect_brightspace.html",
         feed_url=feed_url,
         last_sync_text=last_sync_text,
+        synced_courses=seen["courses"],
         sync_status=current_user.sync_status or "never",
         sync_message=current_user.sync_message or "Not synchronized yet.",
         brightspace_home=_known_brightspace_home(current_user.id),
@@ -17340,6 +17413,11 @@ def _inject_contact():
             # _password_problem. Two copies of a number drift.
             "min_password_length": MIN_PASSWORD_LENGTH,
             "corpus_cases": OUTLINE_CORPUS_CASES,
+            # The rail says whether this account is synced, on every page, so
+            # it is read here rather than passed by each route -- which is the
+            # comment at the top of app_base.html, and was why it could only
+            # ever read one source. See `_last_sync_seen`.
+            "sync_seen": _last_sync_seen(),
             "extension_url": EXTENSION_URL,
             "extension_zip": EXTENSION_ZIP_AVAILABLE}
 

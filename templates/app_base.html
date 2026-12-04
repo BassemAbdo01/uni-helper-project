@@ -26,9 +26,17 @@
 
     <div class="railcap">
       <div class="sync">
-        {% if current_user.is_authenticated and current_user.last_sync %}
+        {# Three states, because there are three different facts here and the
+           rail used to collapse them into two. `sync_seen` reads the feed, the
+           extension and Canvas; see `_last_sync_seen`. The middle branch is
+           the one that matters: courses are imported and nothing recorded a
+           usable time, which is not the same as having no data. #}
+        {% if sync_seen and sync_seen.at %}
           <span class="lbl"><i></i>Auto-sync</span>
-          <p>{{ current_user.last_sync|local_stamp }}</p>
+          <p>{{ sync_seen.at|local_stamp }}</p>
+        {% elif sync_seen and sync_seen.courses %}
+          <span class="lbl"><i></i>Synced</span>
+          <p>{{ sync_seen.courses }} course{{ '' if sync_seen.courses == 1 else 's' }} imported.</p>
         {% else %}
           <span class="lbl off"><i></i>Not synced</span>
           <p>Nexora has no course data yet.</p>
