@@ -12755,6 +12755,68 @@ def _high_accuracy_outline_analysis(course, outline_text, scale_profile, schema)
     )
     return final
 
+
+def _record_analysis_provenance(parsed, used_fallback, local_fast_path):
+    """Say which checks actually ran for THIS policy, and never more.
+
+    `course_workspace.html` printed one sentence unconditionally under every
+    grading policy: "Nexora ran independent fact extraction, policy
+    compilation, adversarial verification, and mathematical checks." It is
+    true of the three-stage pipeline and of nothing else. The same sentence
+    appeared over a policy produced by `_local_outline_analysis` -- the
+    deterministic parser, with no model involved at all -- and over one the
+    pipeline produced and then lost to the parser on the plausibility check.
+
+    That is rule 3 at the sharpest point in the product. The policy panel is
+    the one screen that asks a student to sign off on how their grade will be
+    calculated, and a specific, confident, false claim about how carefully it
+    was read is exactly what makes someone stop reading the rules underneath.
+
+    `used_fallback` is the whole decision: whatever ran beforehand, it is True
+    when the model the student is looking at came out of the deterministic
+    parser. The pipeline sets its own `verification` and `accuracy_notice`
+    (see `_high_accuracy_outline_analysis`), which were already correct and
+    simply never rendered.
+    """
+    if not isinstance(parsed, dict):
+        return parsed
+    if not used_fallback:
+        # The pipeline's own record. Only fill it in if it is somehow absent,
+        # so this can never overwrite a truer answer with a vaguer one.
+        parsed.setdefault("verification", {}).setdefault("method", "pipeline")
+        parsed.setdefault("accuracy_notice", (
+            "AI interpretation cannot be guaranteed 100% accurate. Nexora used "
+            "independent fact extraction, policy compilation, adversarial "
+            "verification, and deterministic checks. Review and confirm every "
+            "rule before relying on it."))
+        return parsed
+    if local_fast_path:
+        # The parser was confident enough that no Gemini call was made. Saying
+        # so is worth more than it looks: this is the FAST path, taken for a
+        # clean table, and a student told "no AI read this" and given a
+        # correct scheme learns something true about when to check hardest.
+        method, notice = "deterministic", (
+            "Nexora read this outline with its built-in parser, which handles a "
+            "clearly laid-out grading table. No AI model was involved. Check "
+            "every component and rule below against your outline before "
+            "confirming.")
+    else:
+        # Either the pipeline failed, or it answered and its components did not
+        # look like a complete scheme, so the parser's answer was kept instead.
+        # Both end in the same place for the student: what is on screen below
+        # did not come from the verification passes.
+        method, notice = "deterministic_fallback", (
+            "The multi-pass AI verification did not produce a usable reading of "
+            "this outline, so Nexora's built-in parser read it instead. The "
+            "scheme below has had no AI cross-checking. Go through every "
+            "component and rule carefully before confirming.")
+    parsed["verification"] = {"passes": 0, "auditor_approved": False,
+                              "method": method,
+                              "deterministic_issues": [], "evidence_count": 0}
+    parsed["accuracy_notice"] = notice
+    return parsed
+
+
 def _scheme_is_uncorroborated(model, source_text):
     """True when not one extracted weight appears as a number in the outline.
 
@@ -13117,6 +13179,7 @@ def analyze_course_outline(course_code):
     # the path that runs when Gemini is unavailable.
     parsed=_verify_contacts(parsed, row.content_text or '')
     parsed=_gate_conditional_transfers(parsed, row.content_text or '')
+    parsed=_record_analysis_provenance(parsed, used_fallback, local_fast_path)
     parsed['confirmed']=False
     profile = CourseOutlineProfile.query.filter_by(user_id=user_id, course_full=course).first()
     if not profile:

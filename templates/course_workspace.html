@@ -310,8 +310,19 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
           {% if pass_rules or selection_rules or derived_components or scheme_policies or policy_components or not is_confirmed %}
           <section class="policy-review {% if not is_confirmed %}policy-review-pending{% endif %}" id="policyReview">
             <div class="section-title-row">
-              <div><span class="component-category">{% if is_confirmed %}CONFIRMED GRADING POLICY{% else %}REVIEW YOUR GRADING POLICY{% endif %}</span><h4>{% if is_confirmed %}This is the policy Nexora uses to calculate your grade{% else %}Check what Nexora detected, then confirm it{% endif %}</h4><p class="meta">Nexora ran independent fact extraction, policy compilation, adversarial verification, and mathematical checks. AI interpretation may still not be 100% accurate, so review every component and rule below.</p></div>
-              {% if not is_confirmed %}<div class="rule-chip-grid" style="flex-wrap:nowrap;flex:none"><div class="rule-chip">Confidence: {{ conf_score }}% ({{ conf_label }})</div><div class="rule-chip">Verification passes: {{ outline_analysis.get('verification',{}).get('passes',1) }}</div></div>{% endif %}
+              <div><span class="component-category">{% if is_confirmed %}CONFIRMED GRADING POLICY{% else %}REVIEW YOUR GRADING POLICY{% endif %}</span><h4>{% if is_confirmed %}This is the policy Nexora uses to calculate your grade{% else %}Check what Nexora detected, then confirm it{% endif %}</h4>{# What ACTUALLY ran for this policy, never a fixed sentence. This line used to
+   claim "independent fact extraction, policy compilation, adversarial
+   verification, and mathematical checks" over every scheme, including ones the
+   deterministic parser produced with no model involved at all -- a confident,
+   specific, false claim on the one screen that asks a student to sign off on
+   how their grade is calculated. `_record_analysis_provenance` writes it. The
+   default below is for analyses saved before that existed: it claims nothing. #}
+<p class="meta">{{ outline_analysis.get('accuracy_notice') or 'AI interpretation may not be 100% accurate. Review every component and rule below against your outline before confirming it.' }}</p></div>
+              {# The passes chip is shown only when there were any. It defaulted
+                 to 1, so a deterministic parse -- which makes no verification
+                 pass at all -- advertised one it had not made. #}
+              {% set _passes = outline_analysis.get('verification',{}).get('passes',0) %}
+              {% if not is_confirmed %}<div class="rule-chip-grid" style="flex-wrap:nowrap;flex:none"><div class="rule-chip">Confidence: {{ conf_score }}% ({{ conf_label }})</div>{% if _passes %}<div class="rule-chip">Verification passes: {{ _passes }}</div>{% endif %}</div>{% endif %}
             </div>
 
             {% if pass_rules %}<div class="policy-review-group"><h5>Pass requirements</h5><div class="rule-chip-grid" id="passRuleChips">{% for rule in pass_rules %}<div class="rule-chip editable-rule" data-rule-index="{{ loop.index0 }}"><span class="rule-chip-text">{{ rule.message }}</span><span class="rule-chip-edit">{% if rule.minimum_percent is not none %}Min <input type="number" aria-label="Minimum percent required for this rule" class="rule-min-edit-input" value="{{ rule.minimum_percent }}" step="1" min="0" max="100">%{% endif %}<button type="button" class="chip-remove-btn" data-remove-rule title="Remove this pass requirement">×</button></span></div>{% endfor %}</div><div class="add-component-row"><input type="text" id="newRuleMessage" placeholder="Requirement, e.g. Labs must be at least 50% to pass" class="weight-edit-input" style="width:260px;text-align:left" aria-label="Requirement, e.g. Labs must be at least 50% to pass"><input type="number" id="newRuleMinimum" placeholder="Min %" class="weight-edit-input" style="width:70px" step="1" min="0" max="100" aria-label="Min %"><input type="text" id="newRuleComponents" placeholder="Applies to (optional, comma-separated)" class="weight-edit-input" style="width:220px;text-align:left" aria-label="Applies to (optional, comma-separated)"><button type="button" class="action-ghost" id="addPassRuleBtn">+ Add pass rule</button></div></div>{% endif %}
