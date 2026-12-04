@@ -185,6 +185,25 @@ def _rate_limit_identity():
             return f"user:{current_user.id}"
     except Exception:
         pass
+    # The extension authenticates with a bearer token and no session, so
+    # `current_user` is anonymous on every route it calls and the limit would
+    # fall back to the address. A university NATs its campus behind a handful
+    # of addresses, so one student analysing outlines would spend the budget
+    # for everyone on their network -- which is the opposite of what keying on
+    # the account is for.
+    #
+    # The token already identifies the account uniquely, so it is hashed and
+    # used directly. No database lookup: this runs on every rate-limited
+    # request, and resolving the token to a user id here would add a query to
+    # all of them to learn something the token already says. Hashed because
+    # the key can reach a storage backend and a log, and the raw token is a
+    # full-account sync credential.
+    try:
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        if token:
+            return "ext:" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:32]
+    except Exception:                                          # noqa: BLE001
+        pass
     return get_remote_address()
 
 
@@ -4725,11 +4744,29 @@ def _extract_uploaded_course_file(upload):
 
 
 @app.route('/api/sync/process-content', methods=['POST'])
+# Gemini Vision reads any image whose local OCR comes back thin, and Render
+# ships no Tesseract binary, so in production every image that arrives here is
+# a Gemini call. This was the only Gemini-backed route with neither a limit nor
+# an entitlement check, bounded only by the global 600/hour.
+#
+# It is safe to put the ordinary AI budget on it because this is NOT a bulk
+# sync path: `fetchAndProcessLecture` runs one file at a time, driven by
+# NEXORA_FETCH_AND_PROCESS_LECTURE when a `needs_content` branch asks the
+# extension for one specific document the student is trying to use. The limiter
+# keys on the bearer token here, not the address -- see `_rate_limit_identity`.
+@ai_limit
 def process_course_content_file():
     """Receive one temporary Brightspace file from Nexora Sync, extract text, then discard the bytes."""
     user = _extension_user_from_request()
     if not user:
         return jsonify({'error': 'Invalid or missing extension token.'}), 401
+    # The other six token-authenticated sync routes all do this and this one
+    # did not, so an expired account could still spend Gemini quota through the
+    # one route that reaches Vision. Latent while BILLING_ENABLED is off, live
+    # the day it is turned on.
+    access = _entitlement(user)
+    if not access['active']:
+        return jsonify({'error': access['message'], 'code': 'subscription_required'}), 402
     source_uid = str(request.form.get('source_uid') or '')[:255]
     if not source_uid:
         return jsonify({'error': 'Missing source_uid.'}), 400
@@ -12349,6 +12386,13 @@ def upload_course_outline(course_code):
 @app.route('/api/course/<course_code>/material/upload', methods=['POST'])
 @login_required
 @requires_active
+# `_extract_uploaded_course_file` calls Gemini Vision for an image whenever
+# local OCR is missing or thin -- and Render ships no Tesseract binary, so in
+# production EVERY image upload is a Gemini call. This route had no AI limit at
+# all, leaving it bounded only by the global 600/hour, which is the whole free
+# key's quota taken by one account. CLAUDE.md's claim that `AI_LIMIT` guards
+# every Gemini-backed route was false here and on /api/sync/process-content.
+@ai_limit
 def upload_course_material(course_code):
     course=_normalize_course_code(course_code)
     upload=request.files.get('file')
@@ -18113,6 +18157,28 @@ def _config_report():
     # and the sort order knows those three, so an invented level renders a
     # colourless dot and sorts last -- which is where something you must not
     # forget on launch day should never be.
+    # A rollback switch nobody can confirm is set is a switch you do not know
+    # you have. GRADE_RULES decides which engine answers "are you passing",
+    # it is the thing to reach for when live data surprises us, and until now
+    # the only way to tell which way it was set was to read a grade and infer
+    # it. Both states are reported, because "the new engine is live" is at
+    # least as important to be sure of as "the old one is".
+    if GRADE_RULES_LEGACY:
+        add("warning", "The grade engine is rolled back to the old rules",
+            "GRADE_RULES=legacy, so every rule in the 2026-12 engine is off.",
+            "Students are being shown the PREVIOUS behaviour: a placeholder zero "
+            "counts as a real mark, a requirement with no data reads as satisfied, "
+            "and a drop-lowest rule fires before every instance is marked. Each of "
+            "those is a measured defect, so this is a position to leave "
+            "deliberately and not one to forget. Unset the variable to go back.")
+    else:
+        add("ok", "The grade engine is on the current rules",
+            "GRADE_RULES is unset.",
+            "Placeholder zeroes read as pending, a requirement with no data is "
+            "'not yet known' rather than passed or failed, and parts of one "
+            "assessment are not added twice. Set GRADE_RULES=legacy on Render to "
+            "roll all of it back without a deploy.")
+
     if not BILLING_ENABLED:
         add("warning", "Nexora is free for everyone",
             "BILLING_ENABLED is off, so _entitlement reports every account active.",

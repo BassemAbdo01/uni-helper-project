@@ -73,13 +73,38 @@ Session and remember-me cookies are Secure in production, HttpOnly, SameSite
 Lax, with a 14-day lifetime. `SESSION_COOKIE_SECURE` has to be switched off for
 tests because the test client speaks http; `tests/conftest.py` does that.
 
-Rate limits come from Flask-Limiter keyed on the account when signed in and the
-address otherwise. Storage follows `RATE_LIMIT_STORAGE_URI` or `REDIS_URL`,
-falling back to per-worker memory -- in that state a limit of N is really N per
-worker, so point it at Render Key Value to make the numbers exact. `AI_LIMIT` guards every Gemini-backed route because the
-shared quota is the scarce resource; `/login` and `/signup` have their own
-tighter limits. Storage is in-memory, so a limit of N is really N per worker --
-good enough to bound abuse, not a substitute for Redis.
+Rate limits come from Flask-Limiter keyed on the account when signed in, on the
+**extension's bearer token** when one is presented, and on the address
+otherwise. The token key matters: the extension carries no session, so every
+route it calls used to fall back to the address -- and a university NATs its
+whole campus behind a few of those, so one student could spend the AI budget
+for everyone on their network. The token already names the account, so it is
+hashed and used directly rather than resolved with a query on every limited
+request.
+
+Storage follows `RATE_LIMIT_STORAGE_URI` or `REDIS_URL`, falling back to
+per-worker memory -- in that state a limit of N is really N per worker, so
+point it at Render Key Value to make the numbers exact. Good enough to bound
+abuse, not a substitute for Redis.
+
+`AI_LIMIT` guards every Gemini-backed route because the shared quota is the
+scarce resource; `/login` and `/signup` have their own tighter limits.
+
+**That sentence was false for two routes until 2026-12-03, and the way it was
+false is the part worth keeping.** `/api/course/<code>/material/upload` and
+`/api/sync/process-content` do not look like AI routes -- they take a file and
+extract text. But `_extract_uploaded_course_file` falls through to Gemini
+Vision whenever local OCR returns little, and **Render ships no Tesseract
+binary**, so in production every image that reaches either route is a Gemini
+call. Both were bounded only by the global 600/hour, which is the entire free
+key. When adding a route, the question is not "does this call Gemini" but
+"can anything it calls reach Gemini".
+
+`/api/sync/process-content` can take the ordinary budget because it is not a
+bulk sync path: `fetchAndProcessLecture` sends one file at a time, when a
+`needs_content` branch asks the extension for a specific document the student
+is trying to open. It was also the only token-authenticated sync route with no
+`_entitlement` check -- the other six have one.
 
 Passwords need 8+ characters (`_password_problem`). Emails are shape-checked
 with `_EMAIL_RE`. Password reset exists but **SMTP is unconfigured in production**, so a student
