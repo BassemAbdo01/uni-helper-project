@@ -1554,6 +1554,62 @@ class AcademicUpdate(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class AnalysisJob(db.Model):
+    """An outline analysis running outside the request that asked for it.
+
+    An analysis is 37-60 seconds of sequential Gemini calls. Done inside the
+    request that is a minute in which the student must not refresh, navigate
+    away or lose their connection: a reload abandoned the work, the quota had
+    already been spent on it, and the page came back with no sign that
+    anything had ever been tried. `gunicorn.conf.py` raising the worker
+    timeout to 300s is only what made that survivable, and CLAUDE.md has said
+    for as long as that comment has existed that the real fix is to run the
+    analysis outside the request and let the browser ask.
+
+    **The row is the only thing that remembers, and that is the whole point.**
+    The page can be closed and reopened and still find its analysis, because
+    the finished RESULT is stored here in exactly the shape the synchronous
+    route returns rather than recomputed -- a second analysis would spend the
+    quota a second time and could legitimately disagree with the first, which
+    is two answers for one student by another road.
+
+    `state` is `running` | `done` | `failed`, and the terminal state is a
+    different fact from the HTTP status it carries: a `needs_content` 409 is
+    not a failure, it is Nexora asking the extension for the file.
+
+    `started_at` is what makes a LOST job detectable. A thread killed by a
+    deploy, a restart or a worker recycle never reaches its `except`, so the
+    row would otherwise go on claiming to be running for ever -- the
+    `User.last_sync_attempt` and `Task.reminded_at` lesson, where the stamp is
+    the only place anyone can learn that the work stopped rather than failed.
+    """
+    __tablename__ = "analysis_job"
+    id = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    course_full = db.Column(db.String(40), nullable=False, index=True)
+    # Named rather than assumed, so the timetable read and anything else that
+    # outgrows a request can share this table instead of parallelling it --
+    # the reason an exam is a Task and a reminder is a Task.
+    kind = db.Column(db.String(30), default="outline")
+    content_id = db.Column(db.String(64), default="")
+    source_uid = db.Column(db.String(255), default="")
+    source_title = db.Column(db.Text, default="")
+    guessed = db.Column(db.Boolean, default=False)
+    state = db.Column(db.String(20), default="running", index=True)
+    http_status = db.Column(db.Integer, default=0)
+    result_json = db.Column(db.Text, default="")
+    error = db.Column(db.Text, default="")
+    # Whether the outcome has been handed to the page yet. A job can end while
+    # nobody is watching -- the server restarts, or it fails after the student
+    # has navigated away -- and silence is indistinguishable from never having
+    # tried. So it is said once: an error repeated on every visit for the rest
+    # of term is noise, and noise is how a real one comes to be ignored.
+    seen = db.Column(db.Boolean, default=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    started_at = db.Column(db.DateTime, default=datetime.utcnow)
+    finished_at = db.Column(db.DateTime, nullable=True)
+
+
 @login_manager.user_loader
 def load_user(user_id):
     return User.query.get(int(user_id))
@@ -1626,6 +1682,17 @@ def ensure_schema_columns():
             # extension on the next sync, the same as every other backfill here.
             "file_ext": "VARCHAR(12) DEFAULT ''",
             "stored_url": "TEXT DEFAULT ''",
+        },
+        "analysis_job": {
+            # `analysis_job` is a NEW table, so `create_all()` builds it whole
+            # wherever it does not exist yet -- which is production. This line
+            # is for everywhere it DOES: a developer's database, and anyone
+            # who ran the commit that added the table before the one that
+            # added this column. Caught exactly that way rather than by
+            # reading the rule, and the symptom was a plain
+            # `no such column: seen` where Postgres would have taken down
+            # every analysis instead.
+            "seen": "BOOLEAN DEFAULT FALSE",
         },
         "grade_entry": {
             "notes": "VARCHAR(255) DEFAULT ''",
@@ -13183,15 +13250,74 @@ OUTLINE:
     return prompt
 
 
-@app.route("/api/course/<course_code>/outline/analyze", methods=["POST"])
-@ai_limit
-@login_required
-@requires_active
-def analyze_course_outline(course_code):
-    course = _normalize_course_code(course_code)
-    # Bound once, here: the login proxy is only valid for the life of a request,
-    # and this work is about to be handed to a thread that outlives it.
-    user_id = current_user.id
+def _outline_analysis_target(user_id, course, source_uid='', auto=False):
+    """Which document to read, and every answer that costs nothing to give.
+
+    Returns `(row, guessed, refusal)`, where `refusal` is a ready
+    `(payload, status)` pair when there is nothing to analyse and None when
+    there is. The split is what lets the analysis itself move off the request:
+    these answers are a couple of queries, and the work behind them is forty
+    seconds of waiting on Google. A student with no outline on file, or one
+    whose outline still has to be fetched from Brightspace, has to hear so at
+    once rather than after a minute of watching a spinner.
+    """
+    row = (CourseContent.query.filter_by(user_id=user_id, course_full=course,
+                                         source_uid=source_uid).first()
+           if source_uid else None)
+    # A document the STUDENT named is never second-guessed; they can see the
+    # title and Nexora cannot. Only when they named none does the finder
+    # choose, and then the answer says what it chose.
+    guessed = False
+    if not row:
+        row, _confident = _best_outline_row(user_id, course)
+        guessed = row is not None
+    # Asked BEFORE the entered-marks check below, which reads `row.title`: an
+    # auto-analysis whose row has gone -- deleted, or re-imported under
+    # another uid between the page rendering and the call -- used to reach
+    # that line with `row` None and 500 rather than saying there is no
+    # outline.
+    if not row:
+        return None, False, ({"error": "Nexora could not find a course outline in this "
+                                       "course's material. Upload it or paste it below "
+                                       "and it will be read directly."}, 404)
+    # An analysis the student did not ask for must not replace a calculator
+    # they built by hand. The analysis's own last act is to delete every
+    # GradeEntry for the course -- correct for an analysis someone PRESSED,
+    # since a new outline replaces the old scheme, and not something to do to
+    # marks that exist nowhere else. The workspace analyses a detected outline
+    # unprompted, and a student can enter assessments by hand with no outline
+    # profile at all, so the two together could silently destroy entered
+    # marks. Checked here rather than in the page, because a caller that
+    # forgets the flag must get the safe answer by default.
+    if auto:
+        scored = (GradeEntry.query.filter_by(user_id=user_id, course_full=course)
+                  .filter(GradeEntry.score.isnot(None)).count())
+        if scored:
+            return row, guessed, ({
+                "skipped": "entered_marks",
+                "source_title": row.title or "",
+                "error": (f"Nexora found what looks like this course's outline "
+                          f"(“{row.title or 'an outline'}”) but did not read it, "
+                          f"because you have already entered {scored} mark"
+                          f"{'s' if scored != 1 else ''} here. Analyzing it rebuilds the "
+                          f"assessment list, so press Analyze grading when you want that."),
+            }, 409)
+    if len((row.content_text or '').strip()) < 200:
+        return row, guessed, ({"needs_content": True, "content_request": _outline_request(row),
+                               "source_title": row.title or "", "source_guessed": guessed,
+                               "answer": "Reading the course outline from Brightspace…"}, 409)
+    return row, guessed, None
+
+
+def _analyze_outline_row(user_id, course, row, guessed):
+    """Read one outline into this course's grading policy.
+
+    `(payload, status)` rather than a response, because there are two callers
+    now: the request that asked for it, and the worker thread that
+    `/outline/analyze/start` hands it to. **Nothing in here may touch
+    `current_user` or `request`** -- the login proxy is only valid for the
+    life of a request, and this work outlives one.
+    """
     # No longer a gate. This used to refuse with a 428 until the student had
     # saved a grading scale in Settings -- which is every new account, and the
     # error surfaced three cards below the button, so the owner of the app
@@ -13203,47 +13329,6 @@ def analyze_course_outline(course_code):
     # contains a letter rule, say so in the response and let the page point at
     # Settings. A student whose outline is all percentages never hears of it.
     scale_profile = _get_user_grading_scale(user_id)
-    data = request.get_json(silent=True) or {}
-    source_uid = str(data.get('source_uid') or '')
-    query = CourseContent.query.filter_by(user_id=user_id, course_full=course)
-    row = query.filter_by(source_uid=source_uid).first() if source_uid else None
-    # A document the STUDENT named is never second-guessed; they can see the
-    # title and Nexora cannot. Only when they named none does the finder
-    # choose, and then the answer says what it chose.
-    guessed = False
-    if not row:
-        row, _confident = _best_outline_row(user_id, course)
-        guessed = row is not None
-    # An analysis the student did not ask for must not replace a calculator
-    # they built by hand. The route's own last act is to delete every
-    # GradeEntry for the course -- correct for an analysis someone PRESSED,
-    # since a new outline replaces the old scheme, and not something to do to
-    # marks that exist nowhere else. The workspace analyses a detected outline
-    # unprompted, and a student can enter assessments by hand with no outline
-    # profile at all, so the two together could silently destroy entered
-    # marks. Checked here rather than in the page, because a caller that
-    # forgets the flag must get the safe answer by default.
-    if bool(data.get('auto')):
-        scored = (GradeEntry.query.filter_by(user_id=user_id, course_full=course)
-                  .filter(GradeEntry.score.isnot(None)).count())
-        if scored:
-            return jsonify({
-                "skipped": "entered_marks",
-                "source_title": row.title or "",
-                "error": (f"Nexora found what looks like this course's outline "
-                          f"(\u201c{row.title or 'an outline'}\u201d) but did not read it, "
-                          f"because you have already entered {scored} mark"
-                          f"{'s' if scored != 1 else ''} here. Analyzing it rebuilds the "
-                          f"assessment list, so press Analyze grading when you want that."),
-            }), 409
-    if not row:
-        return jsonify({"error":"Nexora could not find a course outline in this course's "
-                                "material. Upload it or paste it below and it will be read "
-                                "directly."}),404
-    if len((row.content_text or '').strip()) < 200:
-        return jsonify({"needs_content":True,"content_request":_outline_request(row),
-                        "source_title":row.title or "","source_guessed":guessed,
-                        "answer":"Reading the course outline from Brightspace…"}),409
     # No prompt is built here on purpose. This route hands the outline to
     # _high_accuracy_outline_analysis, which assembles its own three stages and
     # gets the shared rules through _outline_extraction_rules(). A prompt was
@@ -13290,11 +13375,11 @@ def analyze_course_outline(course_code):
                     if detail == 'quota' else
                     "Nexora could not analyze this outline right now. Please try again in a few minutes."
                 )
-                return jsonify({
+                return {
                     "error": message,
                     "retryable": True,
                     "reason": detail,
-                }), 503
+                }, 503
             parsed=local_parsed
             parsed.setdefault('ambiguities',[]).append('The multi-pass AI verification pipeline was unavailable; a simpler parser read the outline instead. Check every component and rule below especially carefully.')
             parsed['confidence']='low'
@@ -13458,13 +13543,327 @@ def analyze_course_outline(course_code):
         letters = ", ".join(sorted({str(x.get("minimum_letter") or "") for x in parsed["letter_requirements"] if isinstance(x, dict) and x.get("minimum_letter")}))
         scale_note = (f"This outline has a letter-grade rule ({letters}). Nexora is using a standard "
                       "scale for now; save your university's own in Settings so it is read exactly.")
-    return jsonify({"ok":True,"fallback":used_fallback,"analysis":parsed,"pass_mark":profile.pass_mark,
-                    "final_minimum":profile.final_minimum,
-                    # Which document this scheme came out of. A student about to
-                    # press Confirm has to be able to see that it was their
-                    # outline and not the lab manual.
-                    "source_title":profile.outline_title or "","source_guessed":guessed,
-                    "scale_configured":bool(scale_profile.get("configured")),"scale_note":scale_note})
+    return {"ok":True,"fallback":used_fallback,"analysis":parsed,"pass_mark":profile.pass_mark,
+            "final_minimum":profile.final_minimum,
+            # Which document this scheme came out of. A student about to press
+            # Confirm has to be able to see that it was their outline and not
+            # the lab manual.
+            "source_title":profile.outline_title or "","source_guessed":guessed,
+            "scale_configured":bool(scale_profile.get("configured")),"scale_note":scale_note}, 200
+
+
+# ------------------------------------------------------------- analysis jobs
+#
+# How long a job may sit `running` before it is read as LOST rather than slow.
+# An analysis is 37-60 seconds of sequential Gemini calls and gunicorn's
+# worker timeout is 300s, so past that the thread is not working: it was
+# killed by a deploy, a restart or a worker recycle and no `except` ever ran.
+# Reported as stopped, never as failed -- "it could not be done" and "your
+# outline could not be read" are different facts, and only one of them is
+# about the student's document.
+ANALYSIS_JOB_TIMEOUT_SECONDS = int(os.environ.get("ANALYSIS_JOB_TIMEOUT_SECONDS", "420"))
+# Finished jobs this many per (student, course) are kept, so a reload finds
+# the result and the table still grows with analyses rather than with page
+# views -- the `academic_update` lesson, applied before it costs anything.
+ANALYSIS_JOB_KEEP = int(os.environ.get("ANALYSIS_JOB_KEEP", "3"))
+# How many analyses may be in flight at once, across everyone.
+#
+# Running inside the request used to bound this for free: gunicorn serves
+# 2 x 8 threads, so sixteen was the most that could ever be waiting on Google
+# at the same time. Spawning a thread per analysis removes that bound, and
+# each one holds a database connection for the minute it runs -- so without a
+# cap a busy evening is an exhausted connection pool, which breaks every page
+# rather than slowing one. Deliberately below the thread total, since the
+# workers still have ordinary requests to serve.
+ANALYSIS_JOB_MAX_RUNNING = int(os.environ.get("ANALYSIS_JOB_MAX_RUNNING", "12"))
+# Off for the test suite, which has no event loop to wait on a thread and
+# would race its own assertions against one. The job table and both routes
+# are exercised either way; only the dispatch is inline.
+app.config["NEXORA_ANALYSIS_BACKGROUND"] = True
+
+
+def _job_is_lost(job):
+    """A `running` row whose worker cannot still be working.
+
+    Measured from `started_at` rather than from `created_at` because they are
+    the same instant today and need not stay so -- a queue in front of the
+    worker would make the wait start later than the ask.
+    """
+    if not job or job.state != 'running':
+        return False
+    started = job.started_at or job.created_at
+    if not started:
+        return True
+    return (datetime.utcnow() - started).total_seconds() > ANALYSIS_JOB_TIMEOUT_SECONDS
+
+
+def _run_analysis_job(job_id):
+    """The worker. Runs with no request and no signed-in user.
+
+    Every identity it needs was written onto the row before the thread
+    started, because `current_user` is a request-scoped proxy and this
+    outlives the request -- the whole reason `_analyze_outline_row` takes a
+    `user_id`.
+    """
+    with app.app_context():
+        job = AnalysisJob.query.get(job_id)
+        if not job or job.state != 'running':
+            return
+        user_id, course, content_id, guessed = job.user_id, job.course_full, job.content_id, bool(job.guessed)
+        try:
+            row = CourseContent.query.get(content_id)
+            if not row:
+                # The document went away mid-analysis. Said plainly: a student
+                # who deleted it, or whose sync replaced it, must not be told
+                # their outline could not be read.
+                payload, status = {"error": "The document Nexora was reading is no longer in "
+                                            "this course. Upload the outline again and it "
+                                            "will be read directly."}, 404
+            else:
+                payload, status = _analyze_outline_row(user_id, course, row, guessed)
+        except Exception as exc:
+            # The session may be inside a failed transaction, and on Postgres
+            # every later statement in it fails too -- including the one that
+            # records what went wrong, which is the only thing anybody can
+            # learn from afterwards.
+            db.session.rollback()
+            app.logger.exception('Background outline analysis failed: %s', exc)
+            payload, status = {"error": "Nexora could not analyze this outline right now. "
+                                        "Please try again in a few minutes.",
+                               "retryable": True, "reason": "error"}, 500
+        # Re-read: `_analyze_outline_row` commits, so the instance fetched
+        # above may be detached or stale by now.
+        job = AnalysisJob.query.get(job_id)
+        if not job:
+            return
+        job.state = 'done' if status < 400 else 'failed'
+        job.http_status = int(status)
+        job.error = str(payload.get('error') or '')[:2000]
+        job.result_json = json.dumps(payload, ensure_ascii=False)
+        job.finished_at = datetime.utcnow()
+        db.session.commit()
+
+
+def _dispatch_analysis_job(job_id):
+    if not app.config.get("NEXORA_ANALYSIS_BACKGROUND", True):
+        _run_analysis_job(job_id)
+        # It ran inside its own app context and therefore its own session, so
+        # ours still holds the row from before it started -- SQLAlchemy's
+        # identity map does not expire on another session's commit. Without
+        # this the caller reads back a finished job and is told it is running.
+        db.session.expire_all()
+        return False
+    threading.Thread(target=_run_analysis_job, args=(job_id,),
+                     name=f"outline-analysis-{job_id[:8]}", daemon=True).start()
+    return True
+
+
+def _prune_analysis_jobs(user_id, course):
+    keep = [j.id for j in (AnalysisJob.query
+                           .filter(AnalysisJob.user_id == user_id,
+                                   AnalysisJob.course_full == course,
+                                   AnalysisJob.state != 'running')
+                           .order_by(AnalysisJob.created_at.desc())
+                           .limit(max(1, ANALYSIS_JOB_KEEP)).all())]
+    query = AnalysisJob.query.filter(AnalysisJob.user_id == user_id,
+                                     AnalysisJob.course_full == course,
+                                     AnalysisJob.state != 'running')
+    if keep:
+        query = query.filter(~AnalysisJob.id.in_(keep))
+    query.delete(synchronize_session=False)
+
+
+def _analysis_job_payload(job):
+    """What the browser is told about a job, in the shape the page expects.
+
+    `state` and the HTTP status the work produced are kept apart. A
+    `needs_content` 409 is Nexora asking the extension for a file, not a
+    failure, and folding the two together would have the page show an error
+    for the commonest first-sync path there is.
+    """
+    out = {"state": job.state, "job_id": job.id, "kind": job.kind or "outline",
+           "source_title": job.source_title or "", "source_guessed": bool(job.guessed),
+           "started_at": (job.started_at or job.created_at).isoformat() + "Z"
+                         if (job.started_at or job.created_at) else ""}
+    started = job.started_at or job.created_at
+    out["waited_seconds"] = round((datetime.utcnow() - started).total_seconds(), 1) if started else 0
+    if job.state in ('done', 'failed'):
+        out["status"] = int(job.http_status or 200)
+        out["unseen"] = not bool(job.seen)
+        try:
+            out["result"] = json.loads(job.result_json or '{}')
+        except ValueError:
+            # A row whose result cannot be read is not a result. Saying so
+            # beats handing the page half an analysis.
+            out["state"] = 'failed'
+            out["status"] = 500
+            out["result"] = {"error": "Nexora could not read back the finished analysis. "
+                                      "Please run it again.", "retryable": True}
+    return out
+
+
+def _mark_analysis_job_lost(job):
+    """Stamp a lost job as finished, because nothing else ever will.
+
+    Left alone it claims to be running for ever and the page spins for ever.
+    The outcome is written the way `reminder_state` is: "could not be done"
+    recorded as itself, so the next visit reads a stopped job rather than an
+    endless one.
+    """
+    job.state = 'failed'
+    job.http_status = 503
+    job.error = 'lost'
+    job.result_json = json.dumps({
+        "error": ("Nexora stopped reading this outline before it finished — the server "
+                  "restarted while it was working. Nothing was saved. Press Analyze grading "
+                  "to run it again."),
+        "retryable": True, "reason": "lost",
+    }, ensure_ascii=False)
+    job.finished_at = datetime.utcnow()
+    db.session.commit()
+
+
+@app.route("/api/course/<course_code>/outline/analyze", methods=["POST"])
+@ai_limit
+@login_required
+@requires_active
+def analyze_course_outline(course_code):
+    """The synchronous analysis, kept because three callers rely on it.
+
+    The grade calculator's two-call intake and the course workspace's own
+    upload both expect the finished analysis back from one request, and so
+    does every test. `/outline/analyze/start` is the same work moved off the
+    request for the page that has to survive a refresh; both roads run
+    `_analyze_outline_row` exactly once, so they cannot disagree about an
+    outline.
+    """
+    course = _normalize_course_code(course_code)
+    user_id = current_user.id
+    data = request.get_json(silent=True) or {}
+    row, guessed, refusal = _outline_analysis_target(
+        user_id, course, str(data.get('source_uid') or ''), bool(data.get('auto')))
+    if refusal:
+        payload, status = refusal
+        return jsonify(payload), status
+    payload, status = _analyze_outline_row(user_id, course, row, guessed)
+    return jsonify(payload), status
+
+
+@app.route("/api/course/<course_code>/outline/analyze/start", methods=["POST"])
+@ai_limit
+@login_required
+@requires_active
+def start_outline_analysis(course_code):
+    """Begin an analysis and hand back something to come back to.
+
+    `ai_limit` is on THIS route and deliberately not on the status route
+    below: starting an analysis is what spends the shared Gemini quota, and
+    charging a student for asking whether their own analysis has finished
+    would make the allowance run out faster the longer Google took.
+    """
+    course = _normalize_course_code(course_code)
+    user_id = current_user.id
+    data = request.get_json(silent=True) or {}
+    row, guessed, refusal = _outline_analysis_target(
+        user_id, course, str(data.get('source_uid') or ''), bool(data.get('auto')))
+    if refusal:
+        payload, status = refusal
+        return jsonify(payload), status
+    # One analysis per course at a time. Two clicks, or two open tabs, would
+    # otherwise spend the quota twice and have both threads write the same
+    # profile -- and whichever finished second would win, which is the kind of
+    # race nobody can see afterwards. The second ask joins the first.
+    live = (AnalysisJob.query
+            .filter_by(user_id=user_id, course_full=course, kind='outline', state='running')
+            .order_by(AnalysisJob.created_at.desc()).first())
+    if live and not _job_is_lost(live):
+        return jsonify(dict(_analysis_job_payload(live), joined=True)), 202
+    if live:
+        _mark_analysis_job_lost(live)
+    # Counted from `started_at` so a row the worker never finished cannot hold
+    # a slot for ever -- the same reason `_job_is_lost` exists, applied to the
+    # cap rather than to the page.
+    floor = datetime.utcnow() - timedelta(seconds=ANALYSIS_JOB_TIMEOUT_SECONDS)
+    busy = AnalysisJob.query.filter(AnalysisJob.state == 'running',
+                                    AnalysisJob.started_at >= floor).count()
+    if busy >= ANALYSIS_JOB_MAX_RUNNING:
+        # Said plainly, and retryable: nothing has been spent and nothing is
+        # wrong with their outline. Queueing it instead would mean telling a
+        # student their analysis had started when it had not.
+        return jsonify({"error": "Nexora is reading several outlines at once right now. "
+                                 "Press Analyze grading again in a minute and it will "
+                                 "start.", "retryable": True, "reason": "busy"}), 503
+    _prune_analysis_jobs(user_id, course)
+    job = AnalysisJob(id=uuid4().hex, user_id=user_id, course_full=course, kind='outline',
+                      content_id=row.id, source_uid=row.source_uid or '',
+                      source_title=(row.title or '')[:500], guessed=bool(guessed),
+                      state='running', started_at=datetime.utcnow())
+    db.session.add(job)
+    # Committed before the thread is started, or the worker's own session
+    # cannot see the row it was handed.
+    db.session.commit()
+    job_id = job.id
+    _dispatch_analysis_job(job_id)
+    fresh = AnalysisJob.query.get(job_id)
+    return jsonify(_analysis_job_payload(fresh)), 202
+
+
+@app.get("/api/course/<course_code>/outline/analyze/status")
+@login_required
+def outline_analysis_status(course_code):
+    """Where an analysis got to. Reads; creates nothing.
+
+    A GET on purpose, and safe as one for the reason `/api/calendar/feed`'s
+    GET was not: that one minted a credential. This one answers about work
+    that already exists, and **with no job id at all it answers about the
+    newest job for the course** -- which is what makes a refresh survivable.
+    The page that comes back has no memory of the id it was given, and the row
+    is the only thing that remembers.
+    """
+    course = _normalize_course_code(course_code)
+    user_id = current_user.id
+    job_id = str(request.args.get('job') or '')
+    job = (AnalysisJob.query.filter_by(id=job_id, user_id=user_id).first() if job_id else
+           AnalysisJob.query.filter_by(user_id=user_id, course_full=course, kind='outline')
+           .order_by(AnalysisJob.created_at.desc()).first())
+    if not job:
+        return jsonify({"state": "idle"})
+    if _job_is_lost(job):
+        _mark_analysis_job_lost(job)
+    return jsonify(_analysis_job_payload(job))
+
+
+@app.route("/api/course/<course_code>/outline/analyze/seen", methods=["POST"])
+@login_required
+def acknowledge_outline_analysis(course_code):
+    """The page saying it has shown the student the outcome.
+
+    A POST, and its own route, rather than a stamp on the status GET. Writing
+    it there was the shorter version and it is the exact pattern this codebase
+    has twice paid to remove -- `/logout` and `/api/calendar/feed` were both
+    state-changing GETs, and SameSite deliberately allows a cross-site
+    top-level one. The harm here is small (an `<img>` tag could silence one
+    message a student should have seen) and the lesson is not: a GET reports,
+    and anything that writes says so in its method.
+
+    Silence is the failure it exists to prevent, so it is only ever an
+    acknowledgement of something already rendered. The outcome itself is never
+    deleted -- `seen` only stops it being repeated on every visit for the rest
+    of term, which is how a real error comes to be ignored.
+    """
+    course = _normalize_course_code(course_code)
+    data = request.get_json(silent=True) or {}
+    job_id = str(data.get('job') or '')
+    if not job_id:
+        return jsonify({"error": "No analysis named."}), 400
+    job = AnalysisJob.query.filter_by(id=job_id, user_id=current_user.id,
+                                      course_full=course).first()
+    if not job:
+        return jsonify({"error": "That analysis is not on file."}), 404
+    if job.state in ('done', 'failed') and not job.seen:
+        job.seen = True
+        db.session.commit()
+    return jsonify({"ok": True})
 
 
 def _scheme_groups(analysis, components):

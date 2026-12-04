@@ -66,6 +66,15 @@ def client():
         TESTING=True,
         SESSION_COOKIE_SECURE=False,   # test client is http-only
         NEXORA_CSRF_ENABLED=False,     # no browser here to carry the token
+        # Outline analysis runs on the request thread here rather than in a
+        # worker. The suite has nothing to wait on a thread with, so a
+        # background job would race every assertion about its result -- and a
+        # test that passes when the thread happens to win pins nothing. The
+        # job table and both routes are still exercised; only the dispatch is
+        # inline. `tests/test_background_analysis.py` turns it back on for its
+        # own module, because a mechanism whose only appearance in a suite is
+        # being switched off is not tested.
+        NEXORA_ANALYSIS_BACKGROUND=False,
     )
     nexora.limiter.enabled = False
 

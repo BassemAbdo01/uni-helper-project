@@ -199,10 +199,127 @@ queued behind workers that were idle but unavailable. Threads let a worker
 waiting on a socket serve other requests. 2 workers x 8 threads by default,
 overridable with `WEB_CONCURRENCY` and `GUNICORN_THREADS`.
 
-This is a mitigation. The real fix is to run the analysis outside the request
-and have the browser poll, which the front end is already shaped for. That
-refactor has to move a 172-line route off `current_user` and add a jobs table,
-so it needs its own pass with the UI actually verified.
+That was always a mitigation, and the real fix is below: the analysis runs
+outside the request now and the browser asks.
+
+## An analysis that outlives the request that asked for it
+
+`AnalysisJob`, `/outline/analyze/start`, `/outline/analyze/status`. Reading an
+outline is 37-60 seconds of sequential Gemini calls, and inside a request that
+is a minute in which the student must not refresh, navigate away or lose their
+connection. A reload abandoned the work -- after the quota had already been
+spent on it -- and the page came back with no sign that anything had ever been
+tried.
+
+**The row is the only thing that remembers, which is the whole point.** The
+finished RESULT is stored on it, in exactly the shape the synchronous route
+returns, rather than recomputed: a second analysis would spend the quota again
+and could legitimately disagree with the first, which is two answers for one
+student by another road. So the status route, **asked with no job id at all**,
+answers about the newest job for the course -- and a reloaded page, which has
+no memory of the id it was handed, finds its own analysis again.
+
+**The cheap refusals stay on the request thread.** `_outline_analysis_target`
+answers "you have no outline", "that one has to be fetched from Brightspace
+first" and "you have typed marks here already" in a couple of queries, and
+only what is left goes to a worker. `needs_content` behind a job would make
+the commonest first-sync path wait a minute for an answer the server already
+had, before the extension round trip it is waiting on even began.
+
+Moving that check also fixed a 500: `if not row` sat AFTER the entered-marks
+branch, which reads `row.title`, so an auto-analysis whose row had gone --
+deleted, or re-imported under another uid between the page rendering and the
+call -- crashed instead of saying there was no outline.
+
+**`_analyze_outline_row` may not touch `current_user` or `request`**, and a
+test reads its source to say so. Both roads call it exactly once, so the
+synchronous route and the worker cannot come to different conclusions about
+one outline.
+
+Three things the worker needs that are not obvious:
+
+- **One job per course.** Two clicks, or two open tabs, would spend the quota
+  twice and have both workers write the same profile -- whichever finished
+  last winning, invisibly. The second ask joins the first.
+- **`started_at` is what makes a LOST job detectable.** A thread killed by a
+  deploy, a restart or a worker recycle never reaches its `except`, so the row
+  would claim to be running for ever and the page would spin for ever. Past
+  `ANALYSIS_JOB_TIMEOUT_SECONDS` it is stamped failed with reason `lost`, and
+  what the student is told matters as much as that they are told: the server
+  stopped, nothing was saved, run it again. Never that their outline could not
+  be read -- Nexora never got far enough to know. The `last_sync_attempt` and
+  `reminder_state` rule, where the stamp is the only place anyone can learn
+  the work stopped rather than failed.
+- **The number in flight is capped, because running inside the request used
+  to bound it for free.** Gunicorn serves 2 x 8 threads, so sixteen was the
+  most that could ever be waiting on Google at once; a thread per analysis
+  removes that, and each one holds a database connection for the minute it
+  runs, so the unbounded version turns a busy evening into an exhausted pool
+  -- which breaks every page rather than slowing one.
+  `ANALYSIS_JOB_MAX_RUNNING` counts from `started_at`, not from the state
+  alone, or rows left `running` by a deploy would fill the cap permanently:
+  a protection that fails closed for ever is worse than no protection.
+- **`seen` is said-once.** A job can end while nobody is watching, and silence
+  is indistinguishable from never having tried; an error repeated on every
+  visit for the rest of term is noise, and noise is how a real one comes to be
+  ignored. The flag is cleared as the outcome is handed over, so the request
+  that is told it is news is the only one that gets it.
+
+`NEXORA_ANALYSIS_BACKGROUND` is off for the suite -- there is nothing there to
+wait on a thread with, and a test that passes when the thread happens to win
+pins nothing. The job table and both routes are exercised either way; only the
+dispatch is inline. `tests/test_background_analysis.py` turns it back on for
+its own module, the `NEXORA_CSRF_ENABLED` reasoning.
+
+**The `client` fixture sets that flag itself, so a fixture that turns it on
+has to take `client` rather than stand beside it.** Requested the other way
+round it ran second and quietly undid the thing under test, and the one test
+asserting that `start` does not wait was passing against an inline dispatch.
+
+**An inline dispatch runs in its own app context and therefore its own
+session**, so the caller's identity map still holds the row as `running`:
+`_dispatch_analysis_job` expires it, or the route reads back a finished job
+and reports it as running.
+
+`analysis_job.seen` has a line in `ensure_schema_columns` even though the
+table is new. `create_all()` builds the table whole wherever it does not exist
+-- which is production -- and the line is for everywhere it does: a
+developer's database, and anyone who ran the commit that added the table
+before the one that added the column. Found exactly that way, as
+`no such column: seen`, where Postgres would have taken down every analysis
+instead.
+
+The grade calculator still uses the synchronous route, because its intake
+needs the finished analysis back from one request. The workspace is the page
+that had to move: it analyses a detected outline **on its own**, so the wait
+there is one the student never asked for.
+
+## A new account's outline was never read, because of a gate that had gone
+
+`/outline/analyze` stopped answering 428 when "Analysis does not require a
+saved grading scale" was written down -- the scale only turns a LETTER rule
+into a number, and `_letter_requirement_result` already answers `passed: None`
+when it cannot. No route has returned `setup_required` since.
+
+`course_workspace.html` kept its own copy of the gate
+(`if(!GRADING_SCALE_CONFIGURED||…)return;`), and the only thing it still did
+was skip the automatic read for every account that had never been to Settings
+-- which is **every new account**, on the one visit where reading the outline
+unasked is worth most. Verified in the browser afterwards: a student with no
+scale lands on a course and finds the grading policy waiting to be confirmed.
+
+The banner above it stated the gate as a fact -- *"Set up your grading scale
+**first** … before it can analyze a course outline"* -- on the first screen of
+every new account, over a button that already worked. A page claiming a
+prerequisite the app does not have is a false claim like any other. It now
+says what the scale really decides, and the analysis says the same thing
+itself through `scale_note` when the outline actually has a letter rule.
+
+**And it rendered one word per line.** `.outline-required` was
+`auto 1fr auto` with a button in that last column; inside a ~230px card the
+sentence got about forty pixels, and no media query fires because the VIEWPORT
+is wide while the CONTAINER is not. Exactly `.official-status` one tab over,
+found the same way -- by looking at it.
 
 Set `SENTRY_DSN` to turn on error reporting; without it the integration is
 inert. PII is deliberately not sent -- grades and outline text are the

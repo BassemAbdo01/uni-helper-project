@@ -43,7 +43,16 @@
     .grade-head{display:flex;justify-content:space-between;gap:20px;align-items:flex-start}.grade-head h3{font-size:28px;margin:5px 0 8px}.grade-health{min-width:125px;text-align:center;padding:12px;border-radius:16px;background:linear-gradient(145deg,#37322B,#262218);border:1px solid #B8863A}.grade-health span,.grade-rulebar small{display:block;color:#EFC584;font-size:11px}/* 25px made "Pass mark 50.0%" the largest number on the grades tab -- a
    constant lifted out of the outline, out-shouting the student's own
    standing beside it. It is a reference value, so it is sized like one. */
-.grade-health strong{font-size:18px}.outline-required{display:grid;grid-template-columns:auto 1fr auto;gap:15px;align-items:center;padding:18px;border-radius:18px;border:1px solid #B8863A;background:linear-gradient(135deg,#2E2920,#262218);margin-top:18px}.outline-required-icon{width:42px;height:42px;border-radius:14px;background:#E8A94A;display:grid;place-items:center;font-size:24px;font-weight:800}.outline-required p{margin:5px 0 0;color:#EFC584;line-height:1.5}.grade-rulebar{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0}.grade-rulebar>div{padding:14px;border:1px solid #8A6A2F;border-radius:15px;background:#151310}.grade-rulebar strong{display:block;margin-top:6px}.rule-note{padding:13px 15px;border-left:3px solid #E8A94A;background:#262218;border-radius:0 13px 13px 0;color:#F6DFB8;margin-bottom:15px}.grade-components{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.grade-component{padding:16px;border:1px solid #8A6A2F;border-radius:18px;background:linear-gradient(145deg,#262218,#151310);box-shadow:0 16px 40px #100E0C33}.component-top,.component-foot,.outcome-top{display:flex;align-items:center;justify-content:space-between;gap:12px}.component-category{font-size:10px;letter-spacing:.12em;color:#EFC584;font-weight:800}.grade-component h4,.outcome-v2 h4{margin:5px 0 0;font-size:18px}.weight-orb{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#EFC584,#E8A94A 55%,#8A6A2F);font-weight:800;box-shadow:0 0 25px #E8A94A55}.score-entry{display:grid;grid-template-columns:1fr auto 1fr;gap:9px;align-items:end;margin:16px 0}.score-entry label,.target-row label{font-size:11px;color:#EFC584}.score-entry input,.target-row input{display:block;width:100%;margin-top:6px;padding:12px;border-radius:11px;border:1px solid #8A6A2F;background:#151310;color:#F7F4EF;font-size:16px}.score-divider{padding-bottom:12px;color:#E8A94A}.component-review{display:grid;grid-template-columns:1.4fr .6fr;gap:9px;margin:12px 0}.component-review label{font-size:11px;color:#EFC584}.component-review input{display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:10px;border-radius:10px;border:1px solid #8A6A2F;background:#151310;color:#F7F4EF}.component-foot{border-top:1px solid #37322B;padding-top:12px;color:#E8A94A;font-size:12px}.manual-component{margin-top:14px;border:1px dashed #8A6A2F;border-radius:14px;padding:12px}.manual-component summary{cursor:pointer;color:#F6DFB8}.manual-component .grade-form{margin-top:12px}.outcome-v2{margin-top:18px}.quick-targets{display:flex;gap:7px;flex-wrap:wrap}.quick-targets button{border:1px solid #8A6A2F;background:#262218;color:#F6DFB8;border-radius:999px;padding:7px 10px;cursor:pointer}.quick-targets button:hover{background:#E8A94A;color:#17140F}.target-row{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;margin-top:14px}.grade-result{margin-top:14px;padding:15px;border-radius:14px;background:#151310;border:1px solid #8A6A2F;line-height:1.65}.tab-panel[hidden]{display:none!important}.tab{user-select:none}.tab:focus-visible{outline:2px solid #EFC584;outline-offset:3px}@media(max-width:800px){.grade-rulebar{grid-template-columns:1fr}.target-row{grid-template-columns:1fr}.outline-required{grid-template-columns:1fr}.grade-head{display:block}.grade-health{margin-top:12px}.score-entry{grid-template-columns:1fr}.score-divider{display:none}}
+.grade-health strong{font-size:18px}/* `auto 1fr auto` with a button in that last column, inside a card ~230px
+   wide, left the SENTENCE about 40px: "Nexora needs your official university
+   letter-grade scale" rendered one word per line. The media query cannot
+   help, because the container is narrow while the viewport is not -- the
+   same trap as `.official-status` one tab over. The icon keeps its column,
+   the text takes the rest, and the actions wrap onto their own row as soon
+   as the card cannot hold them beside it. */
+.outline-required{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 15px;align-items:center;padding:18px;border-radius:18px;border:1px solid #B8863A;background:linear-gradient(135deg,#2E2920,#262218);margin-top:18px}
+.outline-required-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end}
+.outline-required-actions .link-button{background:none;border:none;color:var(--muted,#B8B1A5);font-size:12px;cursor:pointer;padding:2px}.outline-required-icon{width:42px;height:42px;border-radius:14px;background:#E8A94A;display:grid;place-items:center;font-size:24px;font-weight:800}.outline-required p{margin:5px 0 0;color:#EFC584;line-height:1.5}.grade-rulebar{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0}.grade-rulebar>div{padding:14px;border:1px solid #8A6A2F;border-radius:15px;background:#151310}.grade-rulebar strong{display:block;margin-top:6px}.rule-note{padding:13px 15px;border-left:3px solid #E8A94A;background:#262218;border-radius:0 13px 13px 0;color:#F6DFB8;margin-bottom:15px}.grade-components{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.grade-component{padding:16px;border:1px solid #8A6A2F;border-radius:18px;background:linear-gradient(145deg,#262218,#151310);box-shadow:0 16px 40px #100E0C33}.component-top,.component-foot,.outcome-top{display:flex;align-items:center;justify-content:space-between;gap:12px}.component-category{font-size:10px;letter-spacing:.12em;color:#EFC584;font-weight:800}.grade-component h4,.outcome-v2 h4{margin:5px 0 0;font-size:18px}.weight-orb{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#EFC584,#E8A94A 55%,#8A6A2F);font-weight:800;box-shadow:0 0 25px #E8A94A55}.score-entry{display:grid;grid-template-columns:1fr auto 1fr;gap:9px;align-items:end;margin:16px 0}.score-entry label,.target-row label{font-size:11px;color:#EFC584}.score-entry input,.target-row input{display:block;width:100%;margin-top:6px;padding:12px;border-radius:11px;border:1px solid #8A6A2F;background:#151310;color:#F7F4EF;font-size:16px}.score-divider{padding-bottom:12px;color:#E8A94A}.component-review{display:grid;grid-template-columns:1.4fr .6fr;gap:9px;margin:12px 0}.component-review label{font-size:11px;color:#EFC584}.component-review input{display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:10px;border-radius:10px;border:1px solid #8A6A2F;background:#151310;color:#F7F4EF}.component-foot{border-top:1px solid #37322B;padding-top:12px;color:#E8A94A;font-size:12px}.manual-component{margin-top:14px;border:1px dashed #8A6A2F;border-radius:14px;padding:12px}.manual-component summary{cursor:pointer;color:#F6DFB8}.manual-component .grade-form{margin-top:12px}.outcome-v2{margin-top:18px}.quick-targets{display:flex;gap:7px;flex-wrap:wrap}.quick-targets button{border:1px solid #8A6A2F;background:#262218;color:#F6DFB8;border-radius:999px;padding:7px 10px;cursor:pointer}.quick-targets button:hover{background:#E8A94A;color:#17140F}.target-row{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;margin-top:14px}.grade-result{margin-top:14px;padding:15px;border-radius:14px;background:#151310;border:1px solid #8A6A2F;line-height:1.65}.tab-panel[hidden]{display:none!important}.tab{user-select:none}.tab:focus-visible{outline:2px solid #EFC584;outline-offset:3px}@media(max-width:800px){.grade-rulebar{grid-template-columns:1fr}.target-row{grid-template-columns:1fr}.outline-required{grid-template-columns:1fr}.grade-head{display:block}.grade-health{margin-top:12px}.score-entry{grid-template-columns:1fr}.score-divider{display:none}}
 
     .grade-intelligence-v3{padding:22px}.grading-options-explainer,.official-rules,.mark-entry-intro,.need-calculator{margin-top:18px;padding:18px;border:1px solid #8A6A2F;border-radius:18px;background:linear-gradient(145deg,#1E1B17,#151310)}
     .section-title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.section-title-row h4,.mark-entry-intro h4,.official-rules h4,.need-calculator h4{margin:5px 0 6px}.best-policy{padding:7px 10px;border-radius:999px;background:#203327;color:#7FB08A;border:1px solid #2F4A38;font-size:11px;font-weight:800}
@@ -269,7 +278,16 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
           <div class="outline-required"><div class="outline-required-icon">!</div><div><strong>Nexora could not detect a course outline</strong><p>Upload the official PDF, DOCX, or PPTX below. Nexora will read it, identify every weighted component and pass rule, then build Grade Intelligence automatically.</p></div></div>
           {% endif %}
           {% if not grading_scale_configured %}
-          <div class="outline-required" id="gradingScaleRequiredBanner"><div class="outline-required-icon">!</div><div><strong>Set up your grading scale first</strong><p>Nexora needs your official university letter-grade scale (e.g. what percent counts as C-) before it can analyze a course outline.</p></div><div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end"><a class="action" href="/settings">Go to Grading Scale →</a><button type="button" class="link-button" id="skipGradingScaleBanner" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;padding:2px">Skip for now</button></div></div>
+          {# It said "Set up your grading scale FIRST ... before it can analyze
+             a course outline", which stopped being true when the 428 was
+             removed: Nexora reads the outline either way. A page claiming a
+             prerequisite the app does not have is the same false claim as any
+             other, and this one sat on the first screen of every new account
+             over a button that already worked. What the scale really decides
+             is whether a LETTER requirement can be turned into a percentage,
+             and the analysis says so itself through `scale_note` when the
+             outline actually has one. #}
+          <div class="outline-required" id="gradingScaleRequiredBanner"><div class="outline-required-icon">!</div><div><strong>Add your university's grading scale</strong><p>Nexora reads your outline without it. The scale is what turns a letter requirement like “C- or better” into a percentage, so a rule written in letters can be checked exactly rather than left unanswered.</p></div><div class="outline-required-actions"><a class="action" href="/settings">Go to Grading Scale →</a><button type="button" class="link-button" id="skipGradingScaleBanner">Skip for now</button></div></div>
           {% endif %}
           <div class="smart-box"><h4>Accuracy and confirmation</h4><p class="meta">Nexora is designed to be highly accurate, but AI interpretation may not be 100% accurate. Upload every grading, pass-rule, alternate-scheme, bonus, replacement-policy, and attendance page, then confirm the detected logic before relying on it.</p>{% if grading_scale_configured %}<p class="meta">Grading scale confirmed ✓ · <a href="/settings" style="color:var(--purple)">Edit Grading Scale →</a></p>{% endif %}</div><form class="upload-box" id="outlineUploadForm"><strong>Build the grading scheme from multiple pages</strong><div class="meta">Add the mark-distribution screenshot, then add separate pass-rule or alternate-scheme screenshots. Files stay in the queue until you click <b>Analyze all uploads</b>. Nexora analyzes the complete set together and replaces the previous calculator only after analysis succeeds. Up to 8 files.</div><div class="upload-row" style="margin-top:12px"><label class="action file-add-button" for="outlineFile">＋ Add screenshots/pages</label><input id="outlineFile" type="file" accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.html,image/png,image/jpeg,image/webp" multiple hidden><button class="action" type="submit">Analyze all uploads</button></div><div id="outlineFileQueue" class="outline-file-queue"><span class="meta">No files added yet.</span></div><!-- Or paste it. The /outline/upload route has always accepted JSON {text}
             and took the same road as a file; only this page never offered it, so a
@@ -301,7 +319,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
             {% if outline_profile %}<div class="grade-health"><span>Pass mark</span><strong>{{ outline_profile.pass_mark }}%</strong></div>{% endif %}
           </div>
           {% if not outline_profile %}
-          <div class="outline-required"><div class="outline-required-icon">!</div><div><strong>Course outline required</strong><p>Analyze the detected outline or upload the official PDF. Nexora will create the exact components, grading options, and pass rules.</p></div><a class="action" href="?tab=outline#workspace-tabs">Open Course Outline</a></div>
+          <div class="outline-required"><div class="outline-required-icon">!</div><div><strong>Course outline required</strong><p>Analyze the detected outline or upload the official PDF. Nexora will create the exact components, grading options, and pass rules.</p></div><div class="outline-required-actions"><a class="action" href="?tab=outline#workspace-tabs">Open Course Outline</a></div></div>
           {% else %}
           {% set options = outline_analysis.get('grading_options', []) %}
           {% set pass_rules = outline_analysis.get('pass_rules', []) %}
@@ -899,23 +917,124 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
 
   async function readJsonSafe(r){try{return await r.json()}catch{return {error:`Nexora's server had a temporary problem (HTTP ${r.status}). Please try again in a moment.`}}}
   function setOutlineWorking(status,text){status.className='outline-status meta is-working';status.innerHTML=`<span class="spinner" aria-hidden="true"></span><span>${text}</span>`;}
-  /* `auto` marks a call the STUDENT did not make. The server refuses one of
-     those when marks have already been entered by hand, because analysing
-     rebuilds the assessment list and those marks exist nowhere else. */
-  async function analyzeOutline(uid,auto){const status=document.getElementById('outlineStatus');const payload=JSON.stringify(auto?{source_uid:uid,auto:true}:{source_uid:uid});setOutlineWorking(status,'Reading and analyzing the official course outline… this can take a minute or two.');let r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/outline/analyze`,{method:'POST',headers:{'Content-Type':'application/json'},body:payload});let d=await readJsonSafe(r);if(d.skipped==='entered_marks'){status.className='outline-status meta';status.textContent=d.error;return}if(d.needs_content){setOutlineWorking(status,'Fetching the outline from Brightspace…');try{await requestLectureFromExtension(d.content_request)}catch(fetchErr){throw new Error('Brightspace could not provide this file. Upload the course outline above and Nexora will analyze it directly.')}setOutlineWorking(status,'Reading and analyzing the official course outline… this can take a minute or two.');r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/outline/analyze`,{method:'POST',headers:{'Content-Type':'application/json'},body:payload});d=await readJsonSafe(r)}if(!r.ok){const err=new Error(d.error||'Could not analyze outline');err.setupRequired=d.setup_required;throw err}status.className='outline-status meta';/* Which document this came out of. Nexora picks it when the student named
-     none, and a scheme read out of the wrong file looks exactly as
-     authoritative as one read out of the right file. */
-  status.textContent=d.source_guessed&&d.source_title?`Read “${d.source_title}” as the course outline. Building your course-specific grade calculator…`:'Outline analyzed. Building your course-specific grade calculator…';setTimeout(()=>{location.href='?tab=grades#workspace-tabs'},d.source_guessed?1400:650)}
+  /* The analysis does not happen inside this request any more.
+     `/outline/analyze/start` begins it on the server and hands back a job;
+     this page then asks where it got to. The whole point is the middle: a
+     refresh, a closed laptop or a dropped connection between the start and
+     the finish no longer throws the work away, because the job row is what
+     remembers and `attachToRunningAnalysis` below picks it back up.
+
+     It is also the only honest way to show a wait this long. The old status
+     line said "this can take a minute or two" and then sat there, and a
+     student who reloaded got a page that looked as though nothing had ever
+     been tried -- while the quota had already been spent. */
+  const ANALYSIS_POLL_MS=2500;
+  function analysisUrl(path){return `/api/course/${encodeURIComponent(COURSE)}/outline/analyze${path}`}
+  async function startAnalysis(uid,auto){
+    /* `auto` marks a call the STUDENT did not make. The server refuses one of
+       those when marks have already been entered by hand, because analysing
+       rebuilds the assessment list and those marks exist nowhere else. */
+    const r=await fetch(analysisUrl('/start'),{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(auto?{source_uid:uid,auto:true}:{source_uid:uid})});
+    return {r,d:await readJsonSafe(r)};
+  }
+  async function pollAnalysis(jobId,status){
+    for(;;){
+      const r=await fetch(analysisUrl('/status')+(jobId?`?job=${encodeURIComponent(jobId)}`:''));
+      const body=await readJsonSafe(r);
+      if(!r.ok)throw new Error(body.error||'Nexora could not check on that analysis.');
+      if(body.state==='idle')return null;
+      if(body.state!=='running')return body;
+      // The elapsed time comes from the SERVER, because the page may have been
+      // opened halfway through -- a counter started here would tell a student
+      // who just reloaded that their minute-old analysis had just begun.
+      const waited=Math.max(0,Math.round(Number(body.waited_seconds)||0));
+      setOutlineWorking(status,`Reading ${body.source_title?`“${esc(body.source_title)}”`:'the official course outline'}… ${waited}s so far. This keeps going if you leave this page.`);
+      await new Promise(done=>setTimeout(done,ANALYSIS_POLL_MS));
+    }
+  }
+  function applyAnalysisResult(body,status){
+    if(!body)throw new Error('Nexora lost track of that analysis. Press Analyze grading to run it again.');
+    const d=body.result||{};
+    /* Tell the server the student has now been shown this, so it is not
+       repeated on every later visit. Fire-and-forget on purpose: failing to
+       record a read receipt must never turn into the error message itself,
+       and the worst a lost one costs is the same note once more. */
+    if(body.unseen&&body.job_id)fetch(analysisUrl('/seen'),{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({job:body.job_id})}).catch(()=>{});
+    if(body.state!=='done'||Number(body.status)>=400){
+      const err=new Error(d.error||'Could not analyze outline');err.setupRequired=d.setup_required;throw err;
+    }
+    status.className='outline-status meta';
+    /* Which document this came out of. Nexora picks it when the student named
+       none, and a scheme read out of the wrong file looks exactly as
+       authoritative as one read out of the right file. */
+    status.textContent=d.source_guessed&&d.source_title?`Read “${d.source_title}” as the course outline. Building your course-specific grade calculator…`:'Outline analyzed. Building your course-specific grade calculator…';
+    setTimeout(()=>{location.href='?tab=grades#workspace-tabs'},d.source_guessed?1400:650);
+    return d;
+  }
+  async function analyzeOutline(uid,auto){
+    const status=document.getElementById('outlineStatus');
+    setOutlineWorking(status,'Starting to read the official course outline…');
+    let {r,d}=await startAnalysis(uid,auto);
+    if(d.skipped==='entered_marks'){status.className='outline-status meta';status.textContent=d.error;return}
+    if(d.needs_content){
+      setOutlineWorking(status,'Fetching the outline from Brightspace…');
+      try{await requestLectureFromExtension(d.content_request)}catch(fetchErr){throw new Error('Brightspace could not provide this file. Upload the course outline above and Nexora will analyze it directly.')}
+      setOutlineWorking(status,'Starting to read the official course outline…');
+      ({r,d}=await startAnalysis(uid,auto));
+      // Asked twice on purpose: a document Brightspace still will not give up
+      // must not loop, and "fetch it again" is not an answer the second time.
+      if(d.needs_content)throw new Error('Brightspace could not provide this file. Upload the course outline above and Nexora will analyze it directly.');
+    }
+    if(!r.ok){const err=new Error(d.error||'Could not analyze outline');err.setupRequired=d.setup_required;throw err}
+    return applyAnalysisResult(await pollAnalysis(d.job_id,status),status);
+  }
   // The instruction is useless if the way to act on it does not look clickable.
   // This was a coloured word at the end of a paragraph of small print, which
   // reads as emphasis, not as the button the sentence is telling you to press.
   function showOutlineError(err,suffix){const status=document.getElementById('outlineStatus');status.className='outline-status meta status-warn';if(err.setupRequired==='grading_scale'){status.innerHTML='';const msg=document.createElement('div');msg.textContent=err.message;const link=document.createElement('a');link.href='/settings';link.textContent='Go to Grading Scale →';link.className='action';link.style.cssText='display:inline-block;margin-top:10px;font-weight:700;text-decoration:none';status.append(msg,link)}else{status.textContent=err.message+(suffix||'')}}
   document.querySelectorAll('.analyze-outline').forEach(btn=>btn.onclick=()=>analyzeOutline(btn.dataset.uid).catch(showOutlineError));
+  /* The reason the analysis moved off the request at all.
+     Asked with NO job id, because a page that has just been reloaded has no
+     memory of the one it was given -- the row is the only thing that
+     remembers, and the status route answers about the newest job for the
+     course. Only a RUNNING one is picked up: a finished job from an earlier
+     visit must not send a student who has just opened the page off to the
+     grades tab on its own. Placed after `ANALYSIS_POLL_MS` rather than at the
+     top of the file, because `pollAnalysis` reads it and a hoisted function
+     reaching a `const` declared below it is the temporal dead zone that has
+     already cost this file a swallowed exception. */
+  (async()=>{const status=document.getElementById('outlineStatus');if(!status)return;
+    try{const r=await fetch(analysisUrl('/status'));const body=await readJsonSafe(r);
+      if(!r.ok)return;
+      if(body.state==='running'){applyAnalysisResult(await pollAnalysis(body.job_id,status),status);return}
+      /* An analysis that ENDED while nobody was watching -- the server
+         restarted under it, or it failed after the student navigated away.
+         Silence there is indistinguishable from never having tried, and the
+         quota was already spent. `unseen` is what keeps it from becoming
+         noise: the server clears it as it hands the outcome over, so this is
+         said once and not on every visit for the rest of term. A job that
+         SUCCEEDED has nothing to say -- the page in front of them already
+         shows the scheme it wrote. */
+      if(body.state==='failed'&&body.unseen)applyAnalysisResult(body,status);
+    }catch(e){showOutlineError(e,'')}})();
   {% if not outline_profile %}{% for item in course_outlines %}{% if item.content_text and loop.first and outline_pick_meta.get(item.source_uid, {}).get('confident') %}
   // A readable outline was auto-detected by Smart Sync. Analyze it once automatically
   // -- but only once a grading scale exists, otherwise this used to fire a doomed
   // request that raced with any manual analyze click and left the status stuck.
-  (()=>{const key=`nexora-outline-auto:${COURSE}:{{ item.source_uid|e }}`;if(!GRADING_SCALE_CONFIGURED||sessionStorage.getItem(key))return;sessionStorage.setItem(key,'1');setTimeout(()=>analyzeOutline({{ item.source_uid|tojson }},true).catch(e=>{if(e.setupRequired!=='grading_scale')e.message='Automatic outline analysis could not finish: '+e.message;showOutlineError(e,' Upload the official outline above.')}),350)})();
+  /* It used to require a saved grading scale, and that guard outlived the
+     thing it was guarding. The server dropped the 428 when CLAUDE.md records
+     "Analysis does not require a saved grading scale" -- the scale only turns
+     a LETTER rule into a number, and `_letter_requirement_result` already
+     answers `passed: None` when it cannot -- but this page kept its own copy
+     of the gate. No route has returned `setup_required` since, so the request
+     is not doomed any more and the only thing the guard still did was skip
+     the automatic read for every account that had never been to Settings,
+     which is every NEW account: the one visit where reading the outline on
+     its own is worth most. */
+  (()=>{const key=`nexora-outline-auto:${COURSE}:{{ item.source_uid|e }}`;if(sessionStorage.getItem(key))return;sessionStorage.setItem(key,'1');setTimeout(()=>analyzeOutline({{ item.source_uid|tojson }},true).catch(e=>{if(e.setupRequired!=='grading_scale')e.message='Automatic outline analysis could not finish: '+e.message;showOutlineError(e,' Upload the official outline above.')}),350)})();
   {% endif %}{% endfor %}{% endif %}
   const skipBanner=document.getElementById('skipGradingScaleBanner');
   if(skipBanner){const dismissKey=`nexora-scale-banner-dismissed:${COURSE}`;if(sessionStorage.getItem(dismissKey))document.getElementById('gradingScaleRequiredBanner')?.remove();skipBanner.onclick=()=>{sessionStorage.setItem(dismissKey,'1');document.getElementById('gradingScaleRequiredBanner')?.remove()}}
