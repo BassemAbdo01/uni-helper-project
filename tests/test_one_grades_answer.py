@@ -36,7 +36,14 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORKSPACE = os.path.join(os.path.dirname(HERE), "templates", "course_workspace.html")
+ROOT = os.path.dirname(HERE)
+WORKSPACE = os.path.join(ROOT, "templates", "course_workspace.html")
+CALCULATOR = os.path.join(ROOT, "templates", "grade_calculator.html")
+# The display rule now lives in one file, loaded by both screens. It was
+# written inside the workspace, and fixing that page alone made the
+# CALCULATOR the one printing a dash for the same course in the same minute
+# -- the reported bug, facing the other way.
+STANDING = os.path.join(ROOT, "static", "nexora-standing.js")
 
 COURSE = "SYSC2004"
 # 60% of the course marked at 85 / 80 / 76, which is the reported case.
@@ -49,9 +56,24 @@ SCHEME = [
 MARKS = {"Assignments": (17, 20), "Labs": (12, 15), "Midterm": (38, 50)}
 
 
-def workspace_source():
-    with open(WORKSPACE, encoding="utf-8") as handle:
+def read(path):
+    with open(path, encoding="utf-8") as handle:
         return handle.read()
+
+
+def workspace_source():
+    return read(WORKSPACE)
+
+
+def standing_source():
+    return read(STANDING)
+
+
+def standing_note_body():
+    """Just `standingNote`, so a neighbouring function cannot pass for it."""
+    text = standing_source()
+    body = text[text.index("function standingNote"):]
+    return body[:body.index("function headlineHtml")]
 
 
 def signup(client, email="onegrade@carleton.ca"):
@@ -190,16 +212,17 @@ def test_the_workspace_reads_the_engines_number_rather_than_its_own():
     follow. A page that recomputed the standing here would be free to drift
     from the one the calculator shows, which is the bug being fixed.
     """
-    text = workspace_source()
-    assert "d.current_on_completed" in text
-    assert "function standingNote" in text
+    assert "d.current_on_completed" in standing_source()
+    assert "standingNote" in workspace_source()
+    # And no copy of its own: a second definition is how the two screens got
+    # different answers for one course in the first place.
+    assert "function standingNote" not in workspace_source()
+    assert "function standingNote" not in read(CALCULATOR)
 
 
 def test_the_workspace_asks_the_weight_before_printing_a_standing():
     """The 0-versus-None trap, pinned on the page that could fall into it."""
-    text = workspace_source()
-    note = text[text.index("function standingNote"):]
-    note = note[:note.index("function headlineHtml")]
+    note = standing_note_body()
     assert "Number(d.completed_weight)>0" in note.replace(" ", "")
 
 
@@ -210,12 +233,10 @@ def test_a_decided_grade_leaves_the_standing_silent():
     printed beside it would be two numbers for one student on one screen --
     the failure this file keeps paying for.
     """
-    text = workspace_source()
-    note = text[text.index("function standingNote"):]
-    note = note[:note.index("function headlineHtml")]
-    head, _, _ = note.partition("if(d.mode===")
-    assert "official_grade!==null" in head.replace(" ", "")
-    assert "return null" in head
+    note = standing_note_body()
+    head, _, _ = note.replace(" ", "").partition("if(d.mode===")
+    assert "official_grade!==null" in head
+    assert "returnnull" in head
 
 
 def test_the_multi_option_panel_never_picks_a_scheme():
@@ -227,11 +248,64 @@ def test_the_multi_option_panel_never_picks_a_scheme():
     and showing the result as if it were theirs -- a guess, in the one place
     this product cannot afford one.
     """
-    text = workspace_source()
-    note = text[text.index("function standingNote"):]
-    note = note[:note.index("function headlineHtml")]
+    note = standing_note_body()
     assert "o.eligible" in note, "only schemes still open may be counted"
     assert "Math.min" in note and "Math.max" in note, "the honest answer is a range"
+
+
+def test_both_screens_load_the_one_definition():
+    """The calculator renders this panel too, and it had its own answer.
+
+    Measured on a seeded course with three of five components marked, both
+    open in the same minute:
+
+        workspace    OFFICIAL RESULT - INCOMPLETE - 84.67% so far
+        calculator   OFFICIAL RESULT - INCOMPLETE - -
+
+    Same engine, same fields on the response, two displays. So the display is
+    one file now, for the reason `classifyContent` lives in `classify.js`
+    once and the rail's links live in `_railnav.html` once.
+    """
+    for page in (WORKSPACE, CALCULATOR):
+        assert "nexora-standing.js" in read(page), page
+    assert "NexoraStanding" in read(CALCULATOR)
+    assert "NexoraStanding" in workspace_source()
+
+
+def test_the_calculator_prints_the_standing_rather_than_a_dash():
+    """The reported bug, arriving on the other screen.
+
+    `standingNote` returning a figure means there is something honest to say,
+    and a panel titled OFFICIAL RESULT saying only "-" beside it is the thing
+    that was wrong about the workspace.
+    """
+    text = read(CALCULATOR)
+    panel = text[text.index("$('policyCourse').textContent"):]
+    panel = panel[:panel.index("box.replaceChildren(tag, num, why)")]
+    assert "NexoraStanding.standingNote(data)" in panel
+    assert "NexoraStanding.headlineHtml(data, note)" in panel
+    assert "NexoraStanding.standingLine(data, note)" in text
+    # No second opinion about how to print the figure: the same 80 read as
+    # `80%` here and `80.00%` on the workspace until both went through one
+    # function.
+    assert "Number(data.official_grade).toFixed(2)" not in panel
+
+
+def test_the_sentence_under_the_figure_is_also_one_definition():
+    """A matching number under two different explanations is still two
+    answers. Both screens build the line with `standingLine`."""
+    assert "function standingLine" in standing_source()
+    assert "function standingLine" not in workspace_source()
+    assert "function standingLine" not in read(CALCULATOR)
+    assert workspace_source().count("standingLine(d,note)") == 2
+    # And it takes no per-page wording. Both screens carried their own
+    # phrasings, so one said "Enter the remaining required marks" where the
+    # other said "Enter the remaining marks to get an official result" --
+    # the same answer in two voices.
+    assert "standingLine(d,note,{" not in workspace_source()
+    for phrase in ("A mandatory course rule is not satisfied",
+                   "Enter the remaining required marks"):
+        assert phrase not in workspace_source(), phrase
 
 
 def test_both_branches_render_through_one_headline():

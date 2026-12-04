@@ -816,6 +816,47 @@ Two things found by driving it:
   it is sized like one (18px) and the student's own number is what the eye
   lands on.
 
+## Fixing one screen made the other the one with the dash on it
+
+The section above is the reported bug: the workspace said
+`OFFICIAL RESULT · INCOMPLETE · —` while the calculator said `80.00% · A-`.
+It was fixed **on the workspace**, and `standingNote` and `headlineHtml` were
+written into `course_workspace.html`. Measured afterwards on one seeded
+course, three of five components marked, both screens open in the same
+minute:
+
+| Screen | Under the words OFFICIAL RESULT |
+|---|---|
+| Course workspace | `INCOMPLETE · 84.67% so far` |
+| Grade calculator | `INCOMPLETE · —` |
+
+**The same bug, facing the other way, introduced by fixing it.** Both screens
+read `_compute_official_result`, so they can never disagree about a PASS;
+what they disagreed about was everything the engine does not decide. A copy
+of the display rule per page was the whole of it.
+
+`static/nexora-standing.js` is that rule, loaded by both, for the reason
+`classifyContent` lives in `classify.js` once and the rail's links live in
+`_railnav.html` once. Three functions, and `standingLine` is the one worth
+explaining: it **takes no per-page wording**. The first cut passed each
+page's own phrasings in, and within one edit the two screens were saying
+"Enter the remaining required marks" and "Enter the remaining marks to get an
+official result" -- the same answer in two voices, which is the disagreement
+in miniature. A multi-option PASS names the winning scheme from
+`d.best_option` rather than from the caller, so there is nothing left for a
+page to decide.
+
+**And `80.00%` against `80%`.** The calculator formatted the official grade
+to two decimals, the workspace printed it raw, and the standing beside both
+has always had two. A smaller disagreement than the dash and the same kind,
+so `headlineHtml` is where the figure is formatted now.
+
+The 0-versus-None trap is unchanged and still the dangerous direction: both
+screens show the dash on a course nobody has marked, because
+`current_on_completed` is 0 rather than null and `completed_weight` is what
+separates the two. Verified in the browser on all three states -- nothing
+marked, partly marked, fully marked -- on both screens.
+
 ## The grading scale is one click for the students this is built for
 
 `GRADING_SCALE_PRESETS`. Carleton's published table is A+ 90-100, A 85-89,

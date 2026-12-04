@@ -3,6 +3,10 @@
 {% block title %}Grade calculator — Nexora{% endblock %}
 
 {% block head %}
+<!-- What the official panel says when there is no official grade yet. One
+     definition, shared with the course workspace: the two screens showed the
+     same course under the same words and one of them said "—". -->
+<script src="{{ url_for('static', filename='nexora-standing.js') }}"></script>
 <style>
 /* The assessment cards need the whole page width. Sitting in a half-width
    column, only two fit per row, which is what turned five of them into a
@@ -634,17 +638,22 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     const tag = document.createElement('span');
     tag.className = 'tag';
     tag.textContent = status;
+    /* While the official grade is undecided this panel printed a bare dash,
+       and the workspace's panel -- same words, same course, same minute --
+       printed "84.67% so far". `window.NexoraStanding` is the one definition
+       of what to say, so the two cannot drift again. A student holding three
+       of five components is told where they stand; a course nobody has
+       marked still gets the dash, because `current_on_completed` is 0 rather
+       than null and the WEIGHT is what separates the two. */
+    const note = window.NexoraStanding.standingNote(data);
     const num = document.createElement('span');
     num.className = 'num';
-    num.textContent = (data.official_grade == null ? '—' : `${Number(data.official_grade).toFixed(2)}%`)
-      + (data.letter_grade ? ` · ${data.letter_grade}` : '');
+    // `headlineHtml` escapes the only field it interpolates, and the rest is
+    // arithmetic on numbers from the engine.
+    num.innerHTML = window.NexoraStanding.headlineHtml(data, note);
     const why = document.createElement('p');
     why.className = 'why';
-    why.textContent = status === 'FAIL'
-      ? 'A mandatory rule in this outline is not satisfied, even though the numeric grade may be above the pass mark.'
-      : status === 'PASS'
-        ? 'Every mandatory rule in this outline is satisfied.'
-        : 'Enter the remaining marks to get an official result.';
+    why.textContent = window.NexoraStanding.standingLine(data, note);
     box.replaceChildren(tag, num, why);
 
     const rules = document.createDocumentFragment();

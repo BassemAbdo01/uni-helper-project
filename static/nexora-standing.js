@@ -1,0 +1,137 @@
+/* What a course's grade panel says, in ONE place.
+ *
+ * Two screens show the official result of the same course -- the workspace's
+ * Grade Intelligence tab and the grade calculator -- and both read
+ * `_compute_official_result`, which is why they cannot disagree about a PASS.
+ * They disagreed about everything else. Measured on one seeded course, same
+ * minute, three of five components marked:
+ *
+ *   workspace    OFFICIAL RESULT · INCOMPLETE · 84.67% so far
+ *   calculator   OFFICIAL RESULT · INCOMPLETE · —
+ *
+ * Neither is wrong about the OFFICIAL grade -- it genuinely is undecided
+ * until the final is marked. One says so usefully and the other says nothing
+ * at all, under the same words in the same size. The engine has always
+ * returned `current_on_completed` and `completed_weight`; the fix was display
+ * only on the workspace, and keeping it there made the calculator the screen
+ * with the dash on it.
+ *
+ * So the display rule lives here, loaded by both, for the same reason
+ * `classifyContent` lives in `classify.js` once and the rail's links live in
+ * `_railnav.html` once. A copy per page is how the two came to differ.
+ */
+(function () {
+  'use strict';
+
+  function escText(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+              "'": '&#39;'}[c];
+    });
+  }
+
+  /* The running standing, or null when there is nothing honest to report.
+     Returns {value, line} -- never a bare number, because the figure is
+     meaningless without the sentence saying what share of the course it
+     covers. */
+  function standingNote(d) {
+    if (!d) return null;
+
+    // Once there IS an official grade, that is the answer and this says
+    // nothing. Two numbers in one panel is the bug this exists to remove.
+    if (d.official_grade !== null && d.official_grade !== undefined) return null;
+
+    if (d.mode === 'multiple_options') {
+      /* Which scheme will apply is genuinely unknown while marks are
+         outstanding, so Nexora never picks one to print large -- that would
+         be choosing a grading scheme on the student's behalf and showing the
+         result as though it were theirs. Where every eligible scheme agrees
+         there is one figure; where they do not, the RANGE is the honest
+         answer, and the cards below break it down per scheme. */
+      var live = (d.options || []).filter(function (o) {
+        return o.eligible && o.standing !== null && o.standing !== undefined
+          && o.counted_weight > 0;
+      });
+      if (!live.length) return null;
+      var values = live.map(function (o) { return Number(o.standing); });
+      var lo = Math.min.apply(null, values);
+      var hi = Math.max.apply(null, values);
+      return {
+        value: (hi - lo) < 0.005 ? lo.toFixed(2) + '%'
+                                 : lo.toFixed(2) + '–' + hi.toFixed(2) + '%',
+        line: live.length === 1
+          ? 'Your average so far under '
+            + escText(live[0].option_name || 'your grading scheme') + '.'
+          : 'Your average so far, across the grading schemes you are still '
+            + 'eligible for.',
+      };
+    }
+
+    /* `current_on_completed` is 0 rather than null when nothing has been
+       marked, so the WEIGHT is what decides whether there is anything to
+       report. Gating on the figure itself puts "0.00% so far" on a course
+       nobody has been graded in -- a confidently wrong number, and worse than
+       the dash it replaced. `_evaluate_pass_rules` again: "nothing to say"
+       and "a bad answer" are different facts. */
+    if (!(Number(d.completed_weight) > 0)) return null;
+    if (d.current_on_completed === null || d.current_on_completed === undefined) {
+      return null;
+    }
+    return {
+      value: Number(d.current_on_completed).toFixed(2) + '%',
+      line: 'Your average across the ' + Number(d.completed_weight).toFixed(0)
+            + '% of the course that has been marked.',
+    };
+  }
+
+  /* The headline: the official grade when there is one, the running standing
+     when there is not. The "so far" is doing real work -- it is the whole
+     difference between a number a student can plan with and one they would
+     mistake for their transcript. */
+  function headlineHtml(d, note) {
+    if (d && d.official_grade !== null && d.official_grade !== undefined) {
+      /* Two decimals, because the standing beside it has them and the same
+         80 read as `80%` on one screen and `80.00%` on the other. A smaller
+         disagreement than the dash, and the same kind. */
+      return Number(d.official_grade).toFixed(2) + '%'
+        + (d.letter_grade ? ' · ' + escText(d.letter_grade) : '');
+    }
+    return note ? note.value + '<small> so far</small>' : '—';
+  }
+
+  /* The sentence under the headline. FAIL and PASS are answers in their own
+     right; everything else defers to the note, and says nothing rather than
+     something useless when there is no note. */
+  function standingLine(d, note) {
+    /* Deliberately takes no per-page wording. Both screens carried their own
+       phrasings, so one said "Enter the remaining required marks" where the
+       other said "Enter the remaining marks to get an official result" --
+       the same answer in two voices, which is the disagreement in miniature.
+       A multi-option PASS names the winning scheme from the response rather
+       than from a caller, for the same reason. */
+    var status = (d && d.official_status) || 'INCOMPLETE';
+    if (status === 'FAIL') return 'A mandatory rule in this outline is not '
+      + 'satisfied, even though the numeric grade may be above the pass mark.';
+    if (status === 'PASS') {
+      var best = d && d.best_option && d.best_option.option_name;
+      return best ? 'Best valid result: ' + escText(best)
+                  : 'Every mandatory rule in this outline is satisfied.';
+    }
+    if (!note) return 'Enter the remaining marks to get an official result.';
+    if (d && d.mode === 'multiple_options') {
+      return note.line + ' This is not your official grade — the schemes '
+        + 'below show what each one is still waiting on.';
+    }
+    var left = Number(d && d.remaining_weight);
+    return note.line + (left > 0
+      ? ' This is not your official grade: ' + left.toFixed(0)
+        + '% of the course is still to come.'
+      : ' This is not your official grade.');
+  }
+
+  window.NexoraStanding = {
+    standingNote: standingNote,
+    headlineHtml: headlineHtml,
+    standingLine: standingLine,
+  };
+})();
