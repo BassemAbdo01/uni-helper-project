@@ -381,7 +381,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 
 <section class="card" id="syncPanel" hidden>
   <header>
-    <div><span class="k">From Brightspace</span><h2>Marks that arrived on their own</h2></div>
+    <div><span class="k">From <span id="syncSource">your LMS</span></span><h2>Marks that arrived on their own</h2></div>
     <span class="saved" id="syncCount"></span>
   </header>
   <div class="body">
@@ -389,7 +389,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     <div id="syncWeights"></div>
     <div id="syncUnmapped"></div>
     <details id="syncAllWrap">
-      <summary>Everything Brightspace sent</summary>
+      <summary>Everything <span id="syncSourceAll">your LMS</span> sent</summary>
       <table class="synctable" id="syncAll"></table>
     </details>
     <p class="note" id="syncStatus" hidden></p>
@@ -1634,12 +1634,30 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     } catch (e) { syncSay(e.message, true); }
   }
 
+  /* What a row's mark says, and the one place that decides it.
+     `0 / 25` is what Brightspace publishes for an assessment nobody has sat --
+     it creates the value row with the grade item -- and `_grade_is_released`
+     is what keeps that out of every figure on this page. Printed beside real
+     marks it teaches exactly the reading the arithmetic refuses: a student
+     seeing "Final Exam 0/25" on the list of what arrived reads a zero. */
+  function markText(item) {
+    if (item.display_only) return item.displayed || 'not marked yet';
+    if (item.released === false) return 'not marked yet';
+    if (item.points == null) return '—';
+    return `${item.points}/${item.max_points}`;
+  }
+
   function renderSync(data) {
     const items = data.items || [];
     $('syncPanel').hidden = !items.length;
     if (!items.length) return;
     const count = $('syncCount');
     count.textContent = `${data.synced || 0} of ${items.length} on your sheet`;
+    /* The panel names the LMS in five places and a Canvas student reads all of
+       them. The label comes from the rows, so it cannot drift from the source. */
+    const lms = data.source_label || 'your LMS';
+    $('syncSource').textContent = lms;
+    $('syncSourceAll').textContent = lms;
 
     /* 1. Clashes. Nothing was written and nothing will be until they choose. */
     const clashes = $('syncConflicts');
@@ -1648,18 +1666,18 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       const box = el('div', 'clash');
       box.appendChild(el('p', null,
         clash.reason === 'other_lms'
-          ? `${clash.component} already comes from another connected LMS, so Brightspace has not touched it.`
-          : `You typed a mark for ${clash.component}, and Brightspace says something different. Nexora has not changed anything.`));
+          ? `${clash.component} already comes from another connected LMS, so ${lms} has not touched it.`
+          : `You typed a mark for ${clash.component}, and ${lms} says something different. Nexora has not changed anything.`));
       const who = el('div', 'who');
       const mine = el('span', null, 'Yours: ');
       mine.appendChild(el('b', null, clash.mine || '—'));
-      const theirs = el('span', null, 'Brightspace: ');
+      const theirs = el('span', null, lms + ': ');
       theirs.appendChild(el('b', null, clash.theirs || '—'));
       who.append(mine, theirs);
       box.appendChild(who);
       if (clash.reason !== 'other_lms') {
         const acts = el('div', 'acts');
-        const useLms = el('button', 'btn sm', 'Use the Brightspace mark');
+        const useLms = el('button', 'btn sm', `Use the ${lms} mark`);
         useLms.type = 'button';
         useLms.onclick = () => syncPost('resolve', {component: clash.component, choice: 'lms'});
         const keep = el('button', 'btn quiet sm', 'Keep mine');
@@ -1693,9 +1711,13 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     for (const item of waiting) {
       const row = el('div', 'mapr');
       const name = el('span', 'nm', item.name);
-      if (item.points != null) {
+      /* An unreleased `0 / 25` is a placeholder, not a mark -- the row the LMS
+         creates with the grade item. Printing it here would ask the student to
+         file a mark nobody has given them yet. */
+      const shown = markText(item);
+      if (shown !== '—' || item.category) {
         name.appendChild(el('span', 'sub',
-          `${item.points}/${item.max_points}` + (item.category ? ` · ${item.category}` : '')));
+          [shown === '—' ? '' : shown, item.category].filter(Boolean).join(' · ')));
       }
       const pick = el('select');
       pick.setAttribute('aria-label', `Where ${item.name} belongs`);
@@ -1741,9 +1763,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       if (item.excluded) bits.push('Brightspace excludes it from the grade');
       if (item.posted) bits.push('posted ' + item.posted);
       left.appendChild(el('span', 'sub', bits.join(' · ')));
-      const mark = el('td', 'n',
-        item.display_only ? (item.displayed || '—')
-          : (item.points == null ? '—' : `${item.points}/${item.max_points}`));
+      const mark = el('td', 'n', markText(item));
       tr.append(left, mark);
       table.appendChild(tr);
     }

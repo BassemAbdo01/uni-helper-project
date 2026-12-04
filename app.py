@@ -15772,6 +15772,24 @@ _STUDENT_DECIDED_MAP = ("student", "skip")
 # Numeric 486, PassFail 37, Text 28, Formula 5.
 _DISPLAY_ONLY_GRADES = {"text", "passfail", "pass/fail"}
 
+# The panel's own sentences name the LMS, and a Canvas student reads every one
+# of them. "Brightspace says something different" on a Canvas course is a false
+# claim of the ordinary kind -- true when it was written, wrong once the second
+# integration landed.
+_GRADE_ORIGIN_LABELS = {"brightspace": "Brightspace", "canvas": "Canvas"}
+
+
+def _grade_source_label(rows):
+    """What to call the LMS these marks came from, read off the rows."""
+    seen = []
+    for row in rows:
+        origin = str(getattr(row, "origin", "") or "").strip().lower()
+        if origin and origin not in seen:
+            seen.append(origin)
+    if len(seen) == 1:
+        return _GRADE_ORIGIN_LABELS.get(seen[0], seen[0].title())
+    return "your LMS"
+
 
 def _lms_float(value):
     """A float, or None. An LMS sends "", null and absent for the same fact."""
@@ -16739,6 +16757,7 @@ def _grade_weight_disagreements(rows, catalogue):
     if not sane:
         return [], {"compared": False, "lms_total": total}
     by_name = {_grade_key(c["name"]): c for c in catalogue}
+    label = _grade_source_label(rows)
     summed = {}
     for row in rows:
         if row.course_weight is None or not row.mapped_to or row.map_source == "skip":
@@ -16756,9 +16775,9 @@ def _grade_weight_disagreements(rows, catalogue):
             "component": comp["name"],
             "lms_weight": round(lms_weight, 2),
             "outline_weight": round(float(comp["weight"]), 2),
-            "message": ("Brightspace weights %s at %s%%, your outline says %s%%. "
+            "message": ("%s weights %s at %s%%, your outline says %s%%. "
                         "Nexora is using the outline." % (
-                            comp["name"], round(lms_weight, 2),
+                            label, comp["name"], round(lms_weight, 2),
                             round(float(comp["weight"]), 2))),
         })
     return out, {"compared": True, "lms_total": total}
@@ -16781,6 +16800,20 @@ def _synced_grade_panel(user_id, course):
             "max_points": row.max_points,
             "displayed": row.displayed or "",
             "display_only": _grade_is_display_only(row),
+            # Brightspace creates the value row with the grade item, so a final
+            # nobody has sat arrives as `0 / 25`. `_grade_is_released` is what
+            # keeps that out of the arithmetic; this carries the same fact to
+            # the page, because printing `0/25` beside real marks teaches the
+            # reading the arithmetic refuses.
+            "released": _grade_is_released(row),
+            # And the same question for an item that has no percentage in it:
+            # a PassFail row nobody has graded is display-only AND has nothing
+            # to display, so counting it as assessed would claim an assessment
+            # had happened. `released` cannot answer that one -- it is about
+            # points, and this item has none that mean anything.
+            "has_mark": bool(_grade_is_released(row) or (
+                _grade_is_display_only(row)
+                and str(row.displayed or "").strip())),
             "mapped_to": row.mapped_to or "",
             "map_source": row.map_source or "none",
             "conflict": row.conflict or "",
@@ -16816,6 +16849,9 @@ def _synced_grade_panel(user_id, course):
         "weights": weight_meta,
         "synced": sum(1 for r in rows if r.mapped_to and not r.conflict),
         "unmapped": sum(1 for r in items if r["map_source"] == "none" and not r["display_only"]),
+        "source_label": _grade_source_label(rows),
+        "marked": sum(1 for r in items if r["has_mark"]),
+        "unmarked": sum(1 for r in items if not r["has_mark"]),
     }
 
 

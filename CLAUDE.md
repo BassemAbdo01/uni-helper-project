@@ -3137,6 +3137,57 @@ and says so instead -- and the silence is what let "Labs 16/16" happen, since
 nobody was told the quiz had nowhere to go. An item the student has already
 DECLINED is not listed again (`_STUDENT_DECIDED_MAP`): they were asked.
 
+### The marks are already here; what is missing is what they are worth
+
+`_import_grades` stores a `SyncedGrade` row whether or not the course has an
+outline -- only the MAPPING onto the student's sheet needs one. So a student
+whose whole gradebook has synced already has every mark on file, and the one
+screen that rendered `_synced_grade_panel` was the grade calculator. The
+course workspace's Grade Intelligence tab met them with "Course outline
+required" and nothing else, which reads as Nexora having received nothing at
+all for a course it holds ten marks for.
+
+**What it must not do is answer the question it cannot answer.** The LMS's own
+weights are not a scheme -- only 8 of 28 real courses total within five points
+of 100 -- and "it records no weight rather than inventing one" is the rule one
+section up. So the card lists what arrived, names what is still missing, and
+says in a sentence that the weights come from the outline. A test reads the
+block and fails if `course_weight` appears in it, because the temptation is a
+one-line change: the field is right there on every item.
+
+**It asks `/api/course/<c>/synced-grades` rather than assembling a second
+view**, the `_student_course_colours` rule. Once there IS an outline the card
+is gone, because the components below carry the same marks AND the weights
+that make them mean something -- two lists of one student's marks on one tab
+is the disagreement this whole file keeps paying for.
+
+Three things found by driving it, each a defect of its own:
+
+- **a placeholder `0 / 25` was printed as a mark.** Brightspace creates the
+  value row with the grade item, so a final nobody has sat arrives that way;
+  `_grade_is_released` has kept it out of the arithmetic since the December
+  report, and the calculator's own list of what arrived went on printing
+  `0/25` beside real marks, which teaches exactly the reading the arithmetic
+  refuses. `markText` is the single definition now, on both sites that
+  printed it.
+- **`released` cannot answer for a PassFail row.** It is about points, and a
+  PassFail has none that mean anything -- so an ungraded one is display-only
+  with nothing to display, and counting it said the student had been assessed
+  when they had not. `has_mark` is the one definition, on the server, and the
+  card filters on it rather than on a second opinion assembled in the page:
+  a stat and the list under it must count the same rows.
+- **the heading claimed marks the course had not got.** On a course set up
+  before term starts every row reads "not marked yet", under "Marks
+  Brightspace has already posted".
+
+**And every sentence in that panel said "Brightspace".** A Canvas student
+reads all of them, including "Brightspace says something different" over their
+own typed mark. `source_label` comes off the rows (`_grade_source_label`), so
+it cannot drift from the source; two origins in one course claim neither.
+It is on the panel rather than in the page because the weight-disagreement
+sentence is built on the server, and a page that fixes its own headings while
+the server's sentence does not is the same drift one layer down.
+
 ### Two suites, and neither is the design
 
 `tests/golden/` holds the two real courses that came out wrong, with their real
