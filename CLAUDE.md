@@ -131,6 +131,14 @@ Two things found by driving it rather than reading it:
   the new address in. The create is idempotent; rotating takes
   `{"rotate": true}`.
 
+**Every visitor gets a session cookie now, signed-out ones included**, because
+the token lives in the session and `/login` and `/signup` post too. The meta
+tag is therefore on all five shells unconditionally. Rendering it only for
+signed-in visitors was offered and **Bassem chose uniform** on 2026-12-04:
+fewer moving parts on the exact pages where a forged POST matters most, and
+the cookie is disclosed on `/privacy` rather than left unmentioned. Do not
+re-propose making it conditional.
+
 **48 tests failed on the change, and every one of them was the suite relying on
 exactly the defect.** Thirty-nine of them signed a client out with
 `client.get("/logout")` -- so after the fix they stayed signed in, and a test
@@ -2854,6 +2862,41 @@ of 85, and the weight became a real maximum in the database. An unmarked
 component has no maximum at all, so the box is empty and the student supplies
 both halves of their own mark. Attendance keeps a default, because its "out
 of" is a count of sessions the outline states.
+
+### And a contribution is never a mark either
+
+The same confusion one line lower. Under the mark boxes the calculator printed
+`19.00 of 25 pts` for a midterm the student had entered as **38 / 50**. Those
+are weight points -- percent x weight -- and the figure is worth showing; what
+made it dangerous is that the rows above it teach the opposite reading:
+
+| Component | Entered | Printed below |
+|---|---|---|
+| Assignments | 17 / 20 | `17.00 of 20 pts` -- the real mark, by coincidence |
+| Labs | 12 / 15 | `12.00 of 15 pts` -- the real mark, by coincidence |
+| **Midterm** | **38 / 50** | **`19.00 of 25 pts`** -- reads as a wrong mark |
+
+A component marked out of its own weight is ordinary, so two rows in a normal
+course match by accident. By the third the reading is trained, and the one row
+where the weight and the maximum differ looks like Nexora recording the wrong
+number -- on the page whose whole job is being right about marks.
+
+**The fix is a word and a width, and the width is not decoration.** The span
+shared a flex row with the weight box and "I missed this", which left it
+**67 pixels -- about ten characters**. At that length it can only ever be a
+bare pair of numbers, and a bare pair of numbers under two mark boxes is read
+as a mark. `.contrib` takes a row of its own, and the line now says what was
+entered and what the figure DOES:
+`38/50 · adds 19.00 of 25 to your final grade`.
+
+The arithmetic did not move, and a test pins that it did not. The grade
+calculator is the only front end with this line -- the workspace asks the
+server, and the public analyser has no mark boxes -- so for once this is one
+place rather than three.
+
+`el.refresh` reuses one span across marked, unmarked and missed, so the
+explanation is cleared on every branch: a title left over from a mark the
+student has since cleared describes a number that is no longer on the card.
 
 ### A component says what its figure rests on
 

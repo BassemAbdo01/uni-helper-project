@@ -89,9 +89,16 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
   .scenario-line{margin:10px 0 0;padding:9px 12px;border-radius:10px;
     border:1px dashed var(--line);color:var(--muted);font-size:12px}
   .scenario-line b{color:var(--ink)}
-.comp-foot{display:flex;justify-content:space-between;gap:10px;margin-top:12px;padding-top:11px;
+.comp-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;margin-top:12px;
+  padding-top:11px;
   border-top:1px solid var(--line);font-family:var(--mono);font-size:10.5px;color:var(--fg-3)}
 .comp-foot b{font-weight:400;color:var(--fg-2)}
+/* Its own row. Sharing the line with the weight box and "I missed this" left
+   it 67px wide -- ten characters -- which is why it had to say something as
+   short as "19.00 of 25 pts", and that is the whole defect: at that length it
+   can only be a bare pair of numbers, and a bare pair of numbers under two
+   mark boxes reads as a mark. */
+.comp-foot .contrib{flex:0 0 100%;margin-top:2px;line-height:1.5}
 .wt{display:flex;align-items:center;gap:5px}
 .wt input{width:52px;padding:4px 6px;font-size:11px;text-align:right;font-family:var(--mono)}
 
@@ -1031,6 +1038,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     weight.append(weightInput, weightTag);
 
     const contribution = document.createElement('span');
+    contribution.className = 'contrib';
 
     // "I missed this" is the ONLY thing that opens a missed/deferred grading
     // scheme. An empty mark is not a missed assessment: before the midterm
@@ -1067,6 +1075,9 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       dial.set(now);                      // pctOf already returns null when missed
       el.classList.toggle('done', now != null);
       el.classList.toggle('is-missed', isMissed);
+      // A stale title would describe the last mark this card held, so every
+      // branch owns it.
+      contribution.removeAttribute('title');
       if (isMissed) {
         // The score is NOT deleted -- untoggling brings it straight back. What
         // changes is that every scheme including this assessment can no longer
@@ -1075,10 +1086,29 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       } else if (now == null) {
         contribution.textContent = 'not marked yet';
       } else {
+        // This printed "19.00 of 25 pts" directly beneath the two mark boxes,
+        // and the rows above it taught the student to read that as a mark: an
+        // assignment entered 17/20 and weighted 20 prints "17.00 of 20 pts",
+        // which IS the mark, by coincidence, and so does a 12/15 lab weighted
+        // 15. Then a midterm entered 38/50 and weighted 25 prints "19.00 of
+        // 25" and looks like Nexora recording the wrong mark.
+        //
+        // These are weight points -- percent x weight -- and the figure is
+        // worth showing. What was missing is the only thing that separates it
+        // from a mark: the word for what it DOES, and the mark it came from
+        // beside it. Both of those need room, which is why `.contrib` gets a
+        // row of its own.
         contribution.replaceChildren();
+        const entered = `${num(components[i].earned)}/${num(components[i].outOf)}`;
+        const adds = (now / 100 * w).toFixed(2);
         const b = document.createElement('b');
-        b.textContent = (now / 100 * w).toFixed(2);
-        contribution.append(b, document.createTextNode(` of ${w} pts`));
+        b.textContent = adds;
+        contribution.append(document.createTextNode(`${entered} · adds `), b,
+                            document.createTextNode(` of ${w} to your final grade`));
+        contribution.title =
+          `You entered ${entered}, which is ${now.toFixed(1)}%. This assessment `
+          + `is worth ${w}% of the course, so it adds ${adds} of those ${w} `
+          + `points to your final grade.`;
       }
     };
     el.refresh();
