@@ -1,0 +1,211 @@
+"""Re-decide where already-synced grade items belong, for every real course.
+
+`SyncedGrade.mapped_to` is written at SYNC time, so a better matcher only ever
+helps what is scraped after it ships -- the `file_ext` and deadline-date trap.
+The sync repairs itself, because `_import_grades` recomputes every row
+`_map_survives_a_sync` does not protect, so a student who syncs again is fixed
+with no script at all. This is for the one who does not sync for a month: a
+mapping gap is INVISIBLE, since an item with nowhere to go is quietly left out
+of the component it belongs to.
+
+    venv/Scripts/python.exe scripts/remap_grade_items.py --plan
+    venv/Scripts/python.exe scripts/remap_grade_items.py --apply
+
+`--plan` is the default and writes nothing. Everything after the import is
+read-only under it, and enforced to be:
+
+  * on Postgres the session is put into `default_transaction_read_only`, so a
+    stray write fails rather than lands
+  * `_remap_grade_items(..., write=False)` assigns nothing at all
+
+Two things it never touches, both of them the student's:
+
+  * **a mark they typed.** The mapping decides which component a synced mark
+    is filed under; writing it onto the sheet is `_apply_synced_grades`, whose
+    ownership rule is unchanged -- a `manual` row, or a blank-source row with
+    a score in it, is a CONFLICT and is left exactly as it was.
+  * **a mapping they settled.** `_map_survives_a_sync` is the sync's own rule
+    and this uses it verbatim: `student` and `skip` survive everything, and a
+    model's answer survives while the component it named still exists. Two
+    rules for one question is how a sheet and a script come to disagree about
+    where a mark goes.
+
+Point it at a database with `--database-url`, or leave it to read
+`DATABASE_URL`. **Against production, prefer a restored backup for `--plan`**:
+importing `app` runs `ensure_schema_columns()` and
+`grandfather_existing_accounts()`, which write exactly as an ordinary boot
+does, so this cannot claim to be read-only all the way down.
+
+`SECRET_KEY` has to be set too, and the error that says so is confusing here:
+`IS_PRODUCTION` is derived from `DATABASE_URL` being set, which this script
+does by design, so the app refuses to boot without a key. Nothing read here is
+encrypted with it -- grades are not -- so any value will do:
+
+    SECRET_KEY=anything venv/Scripts/python.exe scripts/remap_grade_items.py --plan
+"""
+import argparse
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+
+
+def _readonly(db):
+    """Refuse writes for the rest of the process, where the driver can."""
+    url = str(db.engine.url)
+    if not url.startswith("postgres"):
+        return False
+    from sqlalchemy import event, text
+
+    @event.listens_for(db.engine, "connect")
+    def _set(dbapi_connection, _record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("SET default_transaction_read_only = on")
+        cursor.close()
+
+    db.session.remove()
+    db.engine.dispose()
+    with db.engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--database-url", default="")
+    parser.add_argument("--apply", action="store_true",
+                        help="write the repaired mappings (default is --plan)")
+    parser.add_argument("--plan", action="store_true",
+                        help="report only, writing nothing (the default)")
+    parser.add_argument("--out", default="")
+    parser.add_argument("--limit", type=int, default=0,
+                        help="stop after this many courses (a smoke test)")
+    args = parser.parse_args()
+
+    # Refused rather than resolved: one of these two writes, and picking a
+    # winner for a contradictory command line means the run that was meant to
+    # be a plan may not have been one.
+    if args.apply and args.plan:
+        print("--plan and --apply contradict each other. Pass one.")
+        return 2
+
+    if args.database_url:
+        os.environ["DATABASE_URL"] = args.database_url
+    if not os.environ.get("DATABASE_URL"):
+        print("No DATABASE_URL. Pass --database-url, or set it in the "
+              "environment. For --plan against production, prefer a restored "
+              "backup.")
+        return 2
+
+    import app as nexora
+
+    write = bool(args.apply)
+    with nexora.app.app_context():
+        guarded = False if write else _readonly(nexora.db)
+        print("database : %s" % str(nexora.db.engine.url).split("@")[-1])
+        print("mode     : %s" % ("APPLY -- this writes" if write else "plan (read-only)"))
+        if not write:
+            print("read-only: %s" % ("enforced by the driver" if guarded
+                                     else "NOT enforced (not Postgres) -- "
+                                          "nothing is assigned either way"))
+
+        # Every (student, course) that has a synced grade book, which is not
+        # the same set as every course with a policy: a grade book is stored
+        # whether or not the course has an outline, and only the MAPPING needs
+        # one.
+        pairs = sorted({(r.user_id, r.course_full) for r in
+                        nexora.db.session.query(nexora.SyncedGrade.user_id,
+                                                nexora.SyncedGrade.course_full)
+                        .distinct().all()})
+        print("courses  : %d with a synced grade book" % len(pairs))
+
+        moved = []
+        clean = 0
+        no_scheme = 0
+        total = {"rows": 0, "gained": 0, "changed": 0, "cleared": 0,
+                 "kept": 0, "unmapped": 0}
+        for index, (user_id, course) in enumerate(pairs):
+            if args.limit and index >= args.limit:
+                break
+            try:
+                out = nexora._remap_grade_items(user_id, course, write=write)
+            except Exception as exc:                             # noqa: BLE001
+                nexora.db.session.rollback()
+                print("  ! %s (user %s): %s" % (course, user_id, exc))
+                continue
+            for key in total:
+                total[key] += out[key]
+            # A course with no scheme to map onto is a different fact from one
+            # whose mapping was already right, and folding them together reads
+            # as "nothing to do here" on a course where there is nothing
+            # Nexora CAN do. The `_evaluate_pass_rules` split, and the helper
+            # states it rather than leaving it to be inferred from counts.
+            if not out["scheme"]:
+                no_scheme += 1
+                continue
+            if not out["moves"]:
+                clean += 1
+                continue
+            moved.append({"user_id": user_id, "course": course, "out": out})
+
+        lines = ["# Re-map of already-synced grade items", "",
+                 "%d courses with a synced grade book, %d already mapped as the "
+                 "current matcher would, %d with no scheme to map onto, %d with "
+                 "something to repair." % (len(pairs), clean, no_scheme, len(moved)),
+                 "",
+                 # The tense is not decoration. Under --apply this has already
+                 # happened, and a report that says "would" about a write it
+                 # has just made is the app claiming something that is not so.
+                 "%d item rows seen. %d %s a mapping, %d %s to a different "
+                 "component, %d %s one, %d were left alone because the student "
+                 "or a model had settled them, %d are still not covered by any "
+                 "component."
+                 % (total["rows"],
+                    total["gained"], "gained" if write else "would gain",
+                    total["changed"], "moved" if write else "would move",
+                    total["cleared"], "lost" if write else "would lose",
+                    total["kept"], total["unmapped"]),
+                 "",
+                 "A row that LOSES a mapping is the only direction that can take",
+                 "a figure off a sheet, and it means the component it pointed at",
+                 "is no longer on the scheme -- a re-analysed outline renamed or",
+                 "dropped it. The mark is not deleted: the item keeps its row and",
+                 "is listed as not covered, for the student to place.",
+                 "",
+                 "Nothing here writes a mark. The mapping decides which component",
+                 "a synced mark is filed under, and `_apply_synced_grades` still",
+                 "decides whether it may be written -- a mark the student typed is",
+                 "a conflict and is left exactly as it was.",
+                 ""]
+        if write:
+            lines[1:1] = ["", "**Applied.** The mappings below were written."]
+        for item in sorted(moved, key=lambda m: (m["course"], m["user_id"])):
+            out = item["out"]
+            lines.append("## %s (user %s)" % (item["course"], item["user_id"]))
+            lines.append("")
+            lines.append("%d gained, %d moved, %d lost, %d left alone, %d still "
+                         "uncovered, of %d rows."
+                         % (out["gained"], out["changed"], out["cleared"],
+                            out["kept"], out["unmapped"], out["rows"]))
+            lines.append("")
+            for move in out["moves"]:
+                lines.append("- `%s` -- %s -> **%s** (matched on its %s)"
+                             % (move["item"], move["was"] or "not covered",
+                                move["now"] or "not covered", move["how"]))
+            lines.append("")
+
+        report = "\n".join(lines)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as handle:
+                handle.write(report + "\n")
+            print("wrote %s" % args.out)
+        else:
+            print("")
+            print(report)
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

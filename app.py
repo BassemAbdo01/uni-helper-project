@@ -16928,6 +16928,106 @@ def _grade_needs_confirming(row):
             and not str(getattr(row, "displayed", "") or "").strip())
 
 
+def _remap_grade_items(user_id, course, write=False):
+    """Re-decide where already-synced grade items belong, from the names on file.
+
+    `mapped_to` is written at SYNC time, so improving the matcher only ever
+    helps what is scraped afterwards -- the `file_ext` and deadline-date trap,
+    one table over. The sync repairs itself (`_import_grades` recomputes every
+    row `_map_survives_a_sync` does not protect), so a student who syncs again
+    is fixed for free. This is for the one who does not: a gap left by the old
+    matcher is INVISIBLE, because an item with nowhere to go is quietly left
+    out of the component it belongs to, and the student is told nothing beyond
+    a line on a panel they may never scroll to.
+
+    It re-decides from the STORED row rather than from a payload, which is the
+    whole reason it can run at all with nobody present -- and the reason
+    `release` is safe here. `_apply_synced_grades`' standing rule is that the
+    periodic sync must never clear, because `myGradeValues` can fail while the
+    definitions succeed and "nothing arrived" is not "it is not mine any
+    more". Nothing arrives here: the rows are already on file, so an absence
+    cannot be a failed request. A mapping that genuinely moved has to release
+    the component it left, or a stale mark sits under a component nothing
+    feeds -- which is a figure with no marks behind it, on the page whose
+    whole job is being right about marks.
+
+    `write=False` touches nothing at all and is what the script's `--plan`
+    reports from.
+    """
+    rows = SyncedGrade.query.filter_by(user_id=user_id, course_full=course).all()
+    out = {"rows": len(rows), "gained": 0, "changed": 0, "cleared": 0,
+           "kept": 0, "unmapped": 0, "scheme": True, "moves": []}
+    if not rows:
+        return out
+    catalogue, _analysis = _component_catalogue(user_id, course)
+    if not catalogue:
+        # Stated rather than inferred from the counts. "There is nothing to
+        # repair here" and "there is nothing Nexora CAN do here" are two
+        # different facts, and a caller left to work it out from the numbers
+        # will fold them together -- which reads as a clean course on one
+        # whose marks have no scheme behind them at all.
+        out["scheme"] = False
+        # No scheme to map onto. The marks are still on file and the panel
+        # says so; inventing components out of a grade book is the Canvas
+        # double-count.
+        out["unmapped"] = sum(1 for r in rows if not r.mapped_to)
+        return out
+    component_keys = {_grade_key(c["name"]) for c in catalogue}
+    tool_index = _tool_item_index(user_id, course)
+    touched = False
+    for row in rows:
+        # The sync's own rule, verbatim: a mapping the student settled
+        # survives everything, and a model's survives while the component it
+        # named still exists. Two rules for one question is how the sheet and
+        # this script come to disagree about where a mark goes.
+        if _map_survives_a_sync(row, component_keys):
+            out["kept"] += 1
+            continue
+        was = str(row.mapped_to or "")
+        mapped, how, task_uid = _map_grade_item(
+            {"tool_item_id": row.tool_item_id, "name": row.name,
+             "category_name": row.category_name}, catalogue, tool_index)
+        if not mapped:
+            out["unmapped"] += 1
+        if mapped == was:
+            continue
+        if not was:
+            out["gained"] += 1
+        elif not mapped:
+            out["cleared"] += 1
+        else:
+            out["changed"] += 1
+        out["moves"].append({"item": str(row.name or ""), "was": was,
+                             "now": mapped, "how": how})
+        if write:
+            row.mapped_to = mapped[:255]
+            row.suggested_to = ""
+            row.map_source = how
+            row.task_uid = (task_uid or row.task_uid or "")[:255]
+            touched = True
+    if write and touched:
+        db.session.commit()
+        # The origin most of these rows carry. An account syncs one LMS per
+        # course, so a mixed course is not a shape Nexora creates -- and
+        # getting it wrong can only ever do LESS: `_apply_synced_grades`
+        # refuses a component another source owns (`other_lms`) and `release`
+        # skips any row whose source is not the origin it was given, so a
+        # wrong guess writes nothing and clears nothing.
+        origins = {}
+        for seen in rows:
+            key = seen.origin or "brightspace"
+            origins[key] = origins.get(key, 0) + 1
+        # `release=True` for the reason in the docstring, and `announce_marks`
+        # deliberately off: a mark the student has been able to read for a
+        # month is not news, and an event per repaired row would say so once
+        # per item on a sheet nothing about has changed for them.
+        _apply_synced_grades(user_id, course,
+                             max(origins, key=origins.get), release=True)
+    elif write:
+        db.session.rollback()
+    return out
+
+
 def _import_grades(user, course, origin, rows):
     """Upsert what the LMS said, re-map what has not been settled, then apply.
 
@@ -17490,6 +17590,14 @@ def _apply_synced_grades(user_id, course, origin="brightspace", release=False,
             if _grade_key(comp["name"]) in written:
                 continue
             entry.score = None
+            # The DENOMINATOR goes with it. An unmarked component has no
+            # maximum at all, and a remnant one is the pre-filled "out of"
+            # trap by another road: the box renders `/ 10` for a component
+            # nothing feeds, and a student who then types 18 has saved 18/10
+            # for an assessment that was really out of 85. `None` is already
+            # the representable state here -- `/api/course/<c>/grades` sends
+            # it as null and the box renders empty.
+            entry.max_score = None
             entry.lms_uid = ""
             entry.posted_at = None
             # Back to unclaimed, not to 'manual': the student declined the

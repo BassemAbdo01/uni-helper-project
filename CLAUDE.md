@@ -3453,6 +3453,75 @@ matched "Final Exam" without the case split, and three others seeded
 asserting that an untouched row was untouched. A case that passes either way
 pins nothing.
 
+### A better matcher only reaches rows synced after it, unless something goes back
+
+`mapped_to` is written at SYNC time, so every rule in the two sections above
+only ever helped what was scraped after it shipped -- the `file_ext` and
+deadline-date trap, one table over. A mapping gap is **invisible**: an item
+with nowhere to go is quietly left out of the component it belongs to, and
+nothing says so beyond a line on a panel the student may never scroll to.
+
+**The cheap road already existed and was not pinned.** `_import_grades`
+recomputes the mapping for every row `_map_survives_a_sync` does not protect,
+so a student who opens Brightspace again is repaired for free, with no script
+and nothing for them to do. That has been true since the sync was written and
+nothing tested it, which means a refactor was free to remove it;
+`test_the_next_sync_repairs_a_row_the_old_matcher_could_not_place` is that
+invariant written down.
+
+`_remap_grade_items(user_id, course, write=False)` is for the student who does
+not sync for a month, and `scripts/remap_grade_items.py --plan` / `--apply`
+runs it over every course with a grade book -- which is **not** the same set as
+every course with a policy, since a grade book is stored whether or not the
+course has an outline and only the MAPPING needs one.
+
+**It re-decides from the STORED row, not from a payload, and that is what
+makes `release` safe here.** `_apply_synced_grades`' standing rule is that the
+periodic sync must never clear a mark, because `myGradeValues` can fail while
+the definitions succeed and "nothing arrived" is not "it is not mine any
+more". Nothing arrives here: the rows are already on file, so an absence
+cannot be a failed request. And a mapping that genuinely MOVED has to release
+the component it left, or a stale figure sits under a component nothing feeds.
+
+**`_map_survives_a_sync` is used verbatim rather than restated.** Two rules
+for one question is how a sheet and a script come to disagree about where a
+mark goes. So a student's answer survives (`student`, `skip`) and a model's
+survives while the component it named still exists -- including an `unsure`
+row, which is a QUESTION the student is looking at, and replacing it with an
+answer would withdraw the question mid-sentence. The next matcher improvement
+that needs to outrank a model proposal is a change to that function and to the
+sync beside it, not a second rule here.
+
+**`scheme: False` is stated, not inferred from the counts.** "Nothing to
+repair" and "nothing Nexora CAN do" are different facts, and a caller left to
+work it out from the numbers folds them together -- which reads as a clean
+course on one whose marks have no scheme behind them at all. The
+`_evaluate_pass_rules` split, in a report a person reads.
+
+**The mapping decides where a mark is FILED; `_apply_synced_grades` still
+decides whether it may be WRITTEN.** So "never touch a mark the student typed"
+needed no new rule -- a `manual` row, or a blank-source row with a score in
+it, is a conflict and is left exactly as it was. There is a test on each.
+
+**A released row gives up its DENOMINATOR too.** Found by the re-map's own
+test and it is older than the re-map: `release` cleared `score` and left
+`max_score`, so a component nothing feeds rendered `/ 10` in the out-of box --
+the pre-filled-denominator trap in the section below, by another road, where a
+student typing 18 saves 18/10 for an assessment really out of 85. `None` was
+already the representable state (`/api/course/<c>/grades` sends it as null),
+and the two routes that already passed `release` get the fix as well.
+
+Every rule above was confirmed load-bearing by disabling it and watching
+exactly its own tests go red in `tests/test_grade_remap.py` -- and the first
+pass found one that pinned nothing. **`test_a_plan_writes_nothing_at_all`
+passed against a deliberately-WRITING plan**, because it planned in one app
+context and committed in another: Flask-SQLAlchemy removes a session on
+context teardown, and that rollback undid the very assignment the test
+existed to catch. The suite was undoing the defect it was meant to find,
+which is the `test_a_what_if_writes_nothing_at_all` lesson arriving one
+feature over. It commits inside the plan's own session now, and asserts
+`db.session.dirty` is empty, which pins the mechanism rather than its effect.
+
 ### A weight is never a max score, anywhere
 
 A component weighted 55 is not a component marked out of 55.
