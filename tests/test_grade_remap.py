@@ -388,6 +388,47 @@ def test_a_canvas_course_is_repaired_the_same_way(client, student):
     assert sheet(student, "Final Exam") == (8.0, 10.0, "canvas")
 
 
+def test_the_legacy_rules_roll_the_MATCHER_back_too(client, student):
+    """Why `scripts/remap_grade_items.py` refuses to `--apply` under
+    `GRADE_RULES=legacy`, and it is not obvious from the flag's name.
+
+    `_match_assessment` has a legacy branch, so under the rollback this
+    re-decides every row with the OLD matcher and writes those answers over
+    the new ones -- a regression, committed, on the one path whose whole
+    purpose is repair. And the rollback flag being set is exactly the state
+    someone would reach for this script in. Measured on a copy of the dev
+    database: the legacy plan would have taken THREE mappings off rows that
+    have them.
+
+    CLAUDE.md's own line about this switch is that one nobody tests is one
+    that does not work at the moment it is needed. The script's refusal rests
+    on this behaviour, so the behaviour is what gets pinned.
+
+    **It is the AGGREGATE and FAMILY tiers that go, not the case split.**
+    `_assessment_stem` applies `_split_camel` whatever the flag says, so
+    `FinalExam` is placed either way and a test built on it pins nothing --
+    which is how this one was written first. What legacy loses is the
+    comparison (`_stems_match` becomes plain containment) and the two tiers
+    that run after it, so `Midterm_Total` is the shape that regresses.
+    """
+    scheme = [{"name": "Midterm Exam", "weight": 100, "category": "exam"}]
+    policy(student, scheme=scheme)
+    # A row the CURRENT matcher placed, which is what a repaired database
+    # looks like -- so the legacy run is measured where it does damage.
+    item(student, "Midterm_Total", mapped="Midterm Exam", source="name")
+
+    was = nexora.GRADE_RULES_LEGACY
+    try:
+        nexora.GRADE_RULES_LEGACY = True
+        legacy = remap(student, write=False)
+    finally:
+        nexora.GRADE_RULES_LEGACY = was
+    fresh = remap(student, write=False)
+
+    assert legacy["cleared"] == 1, "legacy would take the mapping off"
+    assert fresh["moves"] == [], "the current matcher leaves it where it is"
+
+
 def test_a_course_with_no_synced_grades_is_not_a_course_it_asks_about(client, student):
     policy(student)
     out = remap(student, write=True)

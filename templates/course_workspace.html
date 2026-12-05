@@ -77,6 +77,22 @@
     .section-title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.section-title-row h4,.mark-entry-intro h4,.official-rules h4,.need-calculator h4{margin:5px 0 6px}.best-policy{padding:7px 10px;border-radius:999px;background:#203327;color:#7FB08A;border:1px solid #2F4A38;font-size:11px;font-weight:800}
     .option-scheme-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:14px}.option-scheme-card{padding:14px;border-radius:15px;background:#262218;border:1px solid #8A6A2F}.option-scheme-card ul{list-style:none;padding:0;margin:10px 0;display:grid;gap:7px}.option-scheme-card li{display:flex;justify-content:space-between;gap:10px;color:#F6DFB8;font-size:12px}.option-scheme-card small{color:#EFC584}.rule-chip-grid{display:flex;flex-wrap:wrap;gap:8px}.rule-chip{padding:9px 11px;border-radius:11px;background:#2E2920;border:1px solid #8A6A2F;color:#F6DFB8;font-size:12px}
     .policy-review{margin-top:18px;padding:20px;border-radius:20px;border:1px solid #8A6A2F;background:linear-gradient(145deg,#1E1B17,#151310)}.policy-review.policy-review-pending{border-color:#B8863A;background:linear-gradient(135deg,#262218,#262218)}.policy-review-group{margin-top:16px}.policy-review-group h5{margin:0 0 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#EFC584}.policy-review-actions{margin-top:20px;padding-top:16px;border-top:1px solid #8A6A2F}.policy-review-buttons{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.action-ghost{background:none;border:1px solid #8A6A2F;color:#F6DFB8;border-radius:11px;padding:11px 16px;font-size:13px;cursor:pointer}.action-ghost:hover{background:#2E2920}.rule-chip-warn{border-color:#8F4A3B;background:#35211B;color:#E3A99B}
+    /* The confirm card. The sentence gets a ROW OF ITS OWN rather than a
+       column beside the figures: this section sits in a column that can be
+       ~250px wide while the viewport is wide enough that no media query
+       fires, which is how `.official-status` and `.outline-required` each
+       came to render one word per line. */
+    .policy-preview{margin-top:14px;padding:14px 16px;border-radius:14px;border:1px solid #8A6A2F;background:#1C1914}
+    .policy-preview .pp-scheme{font-size:14px;color:#F6DFB8}
+    .policy-preview .pp-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:4px}
+    .policy-preview .pp-list li{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:#D9C6A4;border-bottom:1px solid #2A251C;padding-bottom:3px}
+    .policy-preview .pp-list li b{color:#F6DFB8;flex:none}
+    /* 18px, not the 25px a constant was once given beside a 30px headline.
+       Nominally smaller is not smaller: 83% of a size reads as the same size,
+       and the student's own figure is what the eye should land on. */
+    .policy-preview .pp-line{margin:12px 0 0;font-size:18px;line-height:1.35;color:#FFF}
+    .policy-preview .pp-line:empty{display:none}
+    .policy-preview .pp-warn{margin:10px 0 0;font-size:13px;color:#E3A99B}
     .rule-chip-edit{display:none;align-items:center;gap:6px}.rule-chip-edit input{width:56px;padding:4px 6px;border-radius:7px;border:1px solid #8A6A2F;background:#151310;color:#F7F4EF;font-size:12px;text-align:center}.policy-review.edit-mode .editable-weight,.policy-review.edit-mode .editable-rule{cursor:default;border-color:#E8A94A;background:#2E2920}.policy-review.edit-mode .editable-weight .rule-chip-text,.policy-review.edit-mode .editable-rule .rule-chip-text{display:none}.policy-review.edit-mode .editable-weight .rule-chip-edit,.policy-review.edit-mode .editable-rule .rule-chip-edit{display:flex}
     .chip-remove-btn{background:none;border:none;color:#E3A99B;font-weight:800;cursor:pointer;padding:0 0 0 6px;font-size:15px;line-height:1}.chip-remove-btn:hover{color:#E3A99B}.editable-weight.pending-remove{opacity:.4;border-color:#8F4A3B;background:#35211B}
     .add-component-row{display:none;gap:6px;align-items:center;margin-top:10px}.policy-review.edit-mode .add-component-row{display:flex}.add-component-row input[type=text]{padding:6px 8px}
@@ -348,24 +364,67 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
           {% set scheme_policies = outline_analysis.get('scheme_policies', []) %}
           {% set policy_components = outline_analysis.get('components', []) %}
           {% set is_confirmed = outline_analysis.get('confirmed') %}
-          {% set can_confirm = conf_label != 'low' or outline_analysis.get('manually_corrected') %}
           {% if pass_rules or selection_rules or derived_components or scheme_policies or policy_components or not is_confirmed %}
           <section class="policy-review {% if not is_confirmed %}policy-review-pending{% endif %}" id="policyReview">
             <div class="section-title-row">
-              <div><span class="component-category">{% if is_confirmed %}CONFIRMED GRADING POLICY{% else %}REVIEW YOUR GRADING POLICY{% endif %}</span><h4>{% if is_confirmed %}This is the policy Nexora uses to calculate your grade{% else %}Check what Nexora detected, then confirm it{% endif %}</h4>{# What ACTUALLY ran for this policy, never a fixed sentence. This line used to
+              <div><span class="component-category">{% if is_confirmed %}CONFIRMED GRADING POLICY{% else %}DETECTED GRADING POLICY{% endif %}</span><h4>{% if is_confirmed %}This is the policy Nexora uses to calculate your grade{% else %}Does this look right?{% endif %}</h4>{# What ACTUALLY ran for this policy, never a fixed sentence. This line used to
    claim "independent fact extraction, policy compilation, adversarial
    verification, and mathematical checks" over every scheme, including ones the
    deterministic parser produced with no model involved at all -- a confident,
    specific, false claim on the one screen that asks a student to sign off on
    how their grade is calculated. `_record_analysis_provenance` writes it. The
    default below is for analyses saved before that existed: it claims nothing. #}
-<p class="meta">{{ outline_analysis.get('accuracy_notice') or 'AI interpretation may not be 100% accurate. Review every component and rule below against your outline before confirming it.' }}</p></div>
+<p class="meta">{% if is_confirmed %}{{ outline_analysis.get('accuracy_notice') or 'AI interpretation may not be 100% accurate. Review every component and rule below against your outline before confirming it.' }}{% else %}Nexora read this from your outline, so check it before you confirm.{% endif %}</p></div>
               {# The passes chip is shown only when there were any. It defaulted
                  to 1, so a deterministic parse -- which makes no verification
                  pass at all -- advertised one it had not made. #}
               {% set _passes = outline_analysis.get('verification',{}).get('passes',0) %}
               {% if not is_confirmed %}<div class="rule-chip-grid" style="flex-wrap:nowrap;flex:none"><div class="rule-chip">Confidence: {{ conf_score }}% ({{ conf_label }})</div>{% if _passes %}<div class="rule-chip">Verification passes: {{ _passes }}</div>{% endif %}</div>{% endif %}
             </div>
+
+            {% if not is_confirmed %}
+            {# ONE TAP, on something they can see.
+               The groups below ask a student to audit every component, every
+               pass rule and every piece of detected grading logic as editable
+               chips, with the button underneath. That is a review form, and a
+               review form on the first screen of a new account is the rule-2
+               failure: if a new user needs it explained, it is broken.
+               What actually answers "is this right" is the OUTCOME -- the
+               scheme in a line, and where any marks exist, where it puts
+               them. The audit is still one click away for the student who
+               wants it, which is what "Something's wrong" opens. #}
+            <div class="policy-preview" id="policyPreview">
+              <div class="pp-scheme">
+                {% set _total = policy_components|map(attribute='weight')|map('float')|sum %}
+                <b>{{ policy_components|length }} component{{ '' if policy_components|length == 1 else 's' }}</b>{% if policy_components %}, totalling {{ _total|round(0)|int }}%{% endif %}{% if outline_analysis.get('pass_mark') is not none %} · pass mark {{ outline_analysis.get('pass_mark')|float|round(0)|int }}%{% endif %}{% if options %} · {{ options|length }} grading schemes{% endif %}
+              </div>
+              <ul class="pp-list">
+                {% for c in policy_components %}
+                <li><span>{{ c.name }}</span><b>{{ c.weight|float|round(0)|int }}%</b></li>
+                {% endfor %}
+              </ul>
+              {# Filled by `window.NexoraStanding.previewLine` -- the same
+                 engine result the panel below the marks reads, so the figure
+                 here cannot disagree with the figure they get after
+                 confirming. Empty until the script runs, never a guess. #}
+              <p class="pp-line" id="policyPreviewLine"></p>
+              {% if conf_label == 'low' %}
+              {# The checkbox that used to gate this button asked the student
+                 to tick "I reviewed the source" -- a second tap, and a claim
+                 they had no way to have made, since the source was not on
+                 screen. Saying plainly that Nexora is unsure, with the
+                 ambiguities listed below, is one tap and the honest version
+                 of the same warning. #}
+              <p class="pp-warn">Nexora is not confident about this reading. Please check the weights above against your outline before confirming.</p>
+              {% endif %}
+            </div>
+            {% endif %}
+
+            {# Hidden with the ATTRIBUTE and given no class that sets display:
+               `.policy-review-group{display:...}` would out-rank `[hidden]`,
+               which is the `#courseState` trap that left an empty bordered
+               box under the course picker for weeks. #}
+            {% if not is_confirmed %}<div id="policyDetail" hidden>{% endif %}{% if not is_confirmed %}<p class="meta" style="margin:0 0 14px">{{ outline_analysis.get('accuracy_notice') or 'AI interpretation may not be 100% accurate. Review every component and rule below against your outline before confirming it.' }}</p>{% endif %}
 
             {% if pass_rules %}<div class="policy-review-group"><h5>Pass requirements</h5><div class="rule-chip-grid" id="passRuleChips">{% for rule in pass_rules %}<div class="rule-chip editable-rule" data-rule-index="{{ loop.index0 }}"><span class="rule-chip-text">{{ rule.message }}</span><span class="rule-chip-edit">{% if rule.minimum_percent is not none %}Min <input type="number" aria-label="Minimum percent required for this rule" class="rule-min-edit-input" value="{{ rule.minimum_percent }}" step="1" min="0" max="100">%{% endif %}<button type="button" class="chip-remove-btn" data-remove-rule title="Remove this pass requirement">×</button></span></div>{% endfor %}</div><div class="add-component-row"><input type="text" id="newRuleMessage" placeholder="Requirement, e.g. Labs must be at least 50% to pass" class="weight-edit-input" style="width:260px;text-align:left" aria-label="Requirement, e.g. Labs must be at least 50% to pass"><input type="number" id="newRuleMinimum" placeholder="Min %" class="weight-edit-input" style="width:70px" step="1" min="0" max="100" aria-label="Min %"><input type="text" id="newRuleComponents" placeholder="Applies to (optional, comma-separated)" class="weight-edit-input" style="width:220px;text-align:left" aria-label="Applies to (optional, comma-separated)"><button type="button" class="action-ghost" id="addPassRuleBtn">+ Add pass rule</button></div></div>{% endif %}
 
@@ -401,14 +460,24 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
               {% endfor %}
             </div><div class="add-component-row"><input type="text" id="newComponentName" placeholder="Component name, e.g. Midterm 2" class="weight-edit-input" style="width:180px;text-align:left" aria-label="Component name, e.g. Midterm 2"><input type="number" id="newComponentWeight" placeholder="%" class="weight-edit-input" style="width:60px" step="1" min="0" max="100" aria-label="%"><button type="button" class="action-ghost" id="addComponentBtn">+ Add component</button></div><div id="pendingRemovals" class="rule-chip-grid" style="margin-top:8px"></div></div>{% endif %}
 
+            {% if not is_confirmed %}</div>{% endif %}
+
+            {# Ambiguities stay OUTSIDE the hidden detail, deliberately. They
+               are what Nexora is unsure about, and rule 1 is that it says so
+               plainly -- putting them behind a click would hide the one part
+               of this the student most needs before tapping. #}
             {% if outline_analysis.get('ambiguities') %}<div class="policy-review-group"><h5>Needs your review</h5><div class="rule-chip-grid">{% for item in outline_analysis.get('ambiguities') %}<div class="rule-chip rule-chip-warn">{% if item is mapping %}{{ item.get('description') or item.get('message') or (item.values()|list|join(' — ')) }}{% else %}{{ item }}{% endif %}</div>{% endfor %}</div></div>{% endif %}
 
             {% if not is_confirmed %}
             <div class="policy-review-actions">
-              {% if conf_label == 'low' and not outline_analysis.get('manually_corrected') %}<label class="meta" style="display:flex;gap:8px;align-items:flex-start;margin:4px 0 12px"><input type="checkbox" id="lowConfidenceAcknowledge" aria-label="I reviewed the source and accept that this low-confidence policy may need corrections"> I reviewed the source and accept that this low-confidence policy may need corrections.</label>{% endif %}
               <div class="policy-review-buttons">
-                <button class="action" id="confirmOutlinePolicy" type="button" {% if not can_confirm %}disabled{% endif %}>Confirm detected grading policy</button>
-                <button class="action-ghost" id="toggleEditPolicy" type="button">Something wrong? Fix a value →</button>
+                {# No `disabled`. It used to require the acknowledge checkbox
+                   for a low-confidence reading, which meant the primary
+                   action on a new account's first screen was dead until a
+                   checkbox nobody reads was ticked -- and the warning is
+                   stated in the preview above instead, where it is read. #}
+                <button class="action" id="confirmOutlinePolicy" type="button">Looks right</button>
+                <button class="action-ghost" id="toggleEditPolicy" type="button">Something's wrong</button>
               </div>
               <div id="editPolicyPanel" hidden>
                 <p class="meta">Click any highlighted weight or requirement above to edit it directly. This fixes a wrong number — for a wrong structure (missing scheme, wrong components entirely), upload a corrected outline above instead, which replaces this one.</p>
@@ -663,12 +732,20 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
   const initialTab=new URL(location.href).searchParams.get('tab')||'overview';activateWorkspaceTab(initialTab,false);
   const COURSE={{ course|tojson }};
   const GRADING_SCALE_CONFIGURED={{ grading_scale_configured|tojson }};
+  // null when there is no unconfirmed policy, which is also what hides the card.
+  const POLICY_PREVIEW={{ policy_preview|tojson }};
 
   const confirmOutlinePolicy=document.getElementById('confirmOutlinePolicy');
-  const lowConfidenceAcknowledge=document.getElementById('lowConfidenceAcknowledge');
-  if(lowConfidenceAcknowledge && confirmOutlinePolicy){lowConfidenceAcknowledge.addEventListener('change',()=>{confirmOutlinePolicy.disabled=!lowConfidenceAcknowledge.checked;});}if(confirmOutlinePolicy)confirmOutlinePolicy.onclick=async()=>{const original=confirmOutlinePolicy.textContent;confirmOutlinePolicy.disabled=true;confirmOutlinePolicy.textContent='Confirming…';let r,d;try{r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/outline/confirm`,{method:'POST'});d=await r.json();}catch(err){confirmOutlinePolicy.disabled=false;confirmOutlinePolicy.textContent=original;alert('Could not reach the server. Check your connection and try again.');return}if(!r.ok){confirmOutlinePolicy.disabled=false;confirmOutlinePolicy.textContent=original;alert(d.error||'Could not confirm the grading policy.');return}confirmOutlinePolicy.textContent='Confirmed ✓';refreshGrades()};
-  const toggleEditPolicy=document.getElementById('toggleEditPolicy'),editPolicyPanel=document.getElementById('editPolicyPanel'),policyReview=document.getElementById('policyReview');
-  if(toggleEditPolicy&&editPolicyPanel&&policyReview){toggleEditPolicy.onclick=()=>{const opening=editPolicyPanel.hidden;editPolicyPanel.hidden=!opening;policyReview.classList.toggle('edit-mode',opening);toggleEditPolicy.textContent=opening?'Cancel editing':'Something wrong? Fix a value →';if(opening)editPolicyPanel.scrollIntoView({behavior:'smooth',block:'nearest'})}}
+  if(confirmOutlinePolicy)confirmOutlinePolicy.onclick=async()=>{const original=confirmOutlinePolicy.textContent;confirmOutlinePolicy.disabled=true;confirmOutlinePolicy.textContent='Confirming…';let r,d;try{r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/outline/confirm`,{method:'POST'});d=await r.json();}catch(err){confirmOutlinePolicy.disabled=false;confirmOutlinePolicy.textContent=original;alert('Could not reach the server. Check your connection and try again.');return}if(!r.ok){confirmOutlinePolicy.disabled=false;confirmOutlinePolicy.textContent=original;alert(d.error||'Could not confirm the grading policy.');return}confirmOutlinePolicy.textContent='Confirmed ✓';const pv=document.getElementById('policyPreview');if(pv)pv.hidden=true;const te=document.getElementById('toggleEditPolicy');if(te)te.hidden=true;setTimeout(()=>location.reload(),500)};
+  const toggleEditPolicy=document.getElementById('toggleEditPolicy'),editPolicyPanel=document.getElementById('editPolicyPanel'),policyReview=document.getElementById('policyReview'),policyDetail=document.getElementById('policyDetail');
+  // "Something's wrong" opens the audit -- the chips AND the edit panel
+  // together, because the panel's own instruction is to click a highlighted
+  // weight above, and with the chips still hidden it pointed at nothing.
+  if(toggleEditPolicy&&editPolicyPanel&&policyReview){toggleEditPolicy.onclick=()=>{const opening=editPolicyPanel.hidden;editPolicyPanel.hidden=!opening;if(policyDetail)policyDetail.hidden=!opening;policyReview.classList.toggle('edit-mode',opening);toggleEditPolicy.textContent=opening?'Cancel':"Something's wrong";if(opening)(policyDetail||editPolicyPanel).scrollIntoView({behavior:'smooth',block:'nearest'})}}
+  // The preview's sentence, from `window.NexoraStanding` so the workspace and
+  // the calculator cannot word it differently or compute it differently.
+  (function(){const line=document.getElementById('policyPreviewLine');if(!line||!window.NexoraStanding)return;
+    const d=POLICY_PREVIEW;line.textContent=window.NexoraStanding.previewLine(d)})();
   function wireChipRemoveButton(btn){btn.addEventListener('click',(e)=>{e.preventDefault();const chip=btn.closest('.editable-weight, .editable-rule');if(!chip)return;if(chip.dataset.isNew==='1'){chip.remove();return}const label=chip.classList.contains('editable-rule')?'pass requirement':'component';const pending=chip.classList.toggle('pending-remove');btn.textContent=pending?'↺':'×';btn.title=pending?'Undo remove':`Remove this ${label}`})}
   document.querySelectorAll('.chip-remove-btn').forEach(wireChipRemoveButton);
   const addComponentBtn=document.getElementById('addComponentBtn');
@@ -765,7 +842,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
       await saveGrade({id:row.dataset.id,name:row.querySelector('.edit-name').value,score:`${earned}/${max}`,max_score:max,weight:row.querySelector('.edit-weight').value,category:row.querySelector('.component-category')?.textContent.trim().toLowerCase()});
       if(row.dataset.saveToken!==token)return; // a newer edit landed while this save was in flight
       setSaveState(row,'Saved ✓','is-saved');
-      try{await calculateGradeOutcomes(false)}catch(err){const outcome=document.getElementById('gradeOutcome');if(outcome&&/confirm the detected grading policy/i.test(err.message||''))outcome.innerHTML='<div class="official-status">Saved. Click "Confirm detected grading policy" above to see your official standing.</div>'}
+      try{await calculateGradeOutcomes(false)}catch(err){unconfirmedNote(err)}
     }catch(err){
       if(row.dataset.saveToken!==token)return;
       setSaveState(row,'Save failed — check your marks','is-dirty');
@@ -913,10 +990,11 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
      the whole time -- so a copy per page was the whole of it. */
   const {standingNote,headlineHtml,standingLine}=window.NexoraStanding;
 
+  function unconfirmedNote(err){const outcome=document.getElementById('gradeOutcome');if(!outcome)return;if(!/confirm the detected grading policy/i.test((err&&err.message)||''))return;outcome.innerHTML='<div class="official-status">Your marks are saved. Confirm the grading policy above and Nexora will report your official standing.</div>'}
   async function calculateGradeOutcomes(showTarget=true){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${!d.grading_scale_configured?'<p class="meta">Using the starter scale. Save your university scale in Settings for official letter conversion.</p>':''}</div><div class="pass-rules-live">${(d.pass_rules||[]).map(ruleHtml).join('')}${(d.letter_rule_results||[]).map(x=>`<div class="rule-live ${x.passed===true?'ok':x.passed===false?'bad':''}"><strong>${x.scope==='prerequisite'?'Prerequisite eligibility':'Letter-grade rule'}: ${esc(x.message)}</strong><span>${x.needs_scale?'Set your grading scale in Settings':`${x.actual_letter||'—'} · requires ${x.required_letter}${x.required_numeric!==null?` (${x.required_numeric}%+)`:''}`}</span></div>`).join('')}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(showTarget){const req=d.best_required_final;if(req){need.innerHTML=`<strong>You need at least ${req.required_final}% on the final exam</strong><p>Lowest requirement comes from ${esc(req.option_name)}. Any saved final-exam mark was ignored for this hypothetical calculation. Nexora still enforces every mandatory pass rule.</p><div class="required-options">${(d.required_final_by_option||[]).map(x=>`<span>${esc(x.option_name)}: ${x.required_final===null?'Not currently calculable':x.required_final+'%'}</span>`).join('')}</div>`}else{need.innerHTML='<strong>This target cannot be calculated yet.</strong><p>Enter the required test and attendance results first, or the target is mathematically unavailable.</p>'}}}else{const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${!d.grading_scale_configured?'<p class="meta">Using the starter scale. Save your university scale in Settings for official letter conversion.</p>':''}</div><div class="pass-rules-live">${(d.pass_rules||[]).map(ruleHtml).join('')}${(d.letter_rule_results||[]).map(x=>`<div class="rule-live ${x.passed===true?'ok':x.passed===false?'bad':''}"><strong>${x.scope==='prerequisite'?'Prerequisite eligibility':'Letter-grade rule'}: ${esc(x.message)}</strong><span>${x.needs_scale?'Set your grading scale in Settings':`${x.actual_letter||'—'} · requires ${x.required_letter}${x.required_numeric!==null?` (${x.required_numeric}%+)`:''}`}</span></div>`).join('')}</div>`;table.innerHTML='';if(showTarget)need.innerHTML=targetAnswerHtml(d)}return d}
   const calcTarget=document.getElementById('calcTarget');if(calcTarget)calcTarget.onclick=async()=>{calcTarget.disabled=true;calcTarget.textContent='Calculating…';try{await calculateGradeOutcomes(true)}catch(e){document.getElementById('requiredFinalResult').textContent=e.message}finally{calcTarget.disabled=false;calcTarget.textContent='Calculate required final'}};
   document.querySelectorAll('.quick-targets button').forEach(b=>b.onclick=()=>{const t=document.getElementById('targetGrade');if(t&&calcTarget){t.value=b.dataset.target;calcTarget.click()}});
-  if(document.getElementById('gradeOutcome'))calculateGradeOutcomes(false).catch(()=>{});
+  if(document.getElementById('gradeOutcome'))calculateGradeOutcomes(false).catch(unconfirmedNote);
 
   async function readJsonSafe(r){try{return await r.json()}catch{return {error:`Nexora's server had a temporary problem (HTTP ${r.status}). Please try again in a moment.`}}}
   function setOutlineWorking(status,text){status.className='outline-status meta is-working';status.innerHTML=`<span class="spinner" aria-hidden="true"></span><span>${text}</span>`;}

@@ -83,10 +83,20 @@ def test_nothing_at_all_is_refused_with_a_message_that_names_both_options(studen
 
 def test_the_page_has_a_way_to_confirm_the_policy(student):
     """The official panel said 'Confirm the detected grading policy' and the
-    only place to do that was another page, with no link to it."""
+    only place to do that was another page, with no link to it.
+
+    What it may NOT pin is the button's WORDING. It asserted the literal
+    "Confirm this grading policy" and went red when that became "Looks
+    right" -- a measurement of how the thing was spelled on the day, not of
+    whether it is there, which is the lesson the dated fixtures already
+    taught twice. Two things have to hold: the page can confirm without
+    sending the student anywhere, and the yes is offered under a sentence
+    saying what confirming would MEAN. Both disappear together if the card
+    is removed, which is what gives this teeth.
+    """
     body = student.get("/grade-calculator").get_data(as_text=True)
     assert "/outline/confirm" in body
-    assert "Confirm this grading policy" in body
+    assert "previewLine" in body
 
 
 def test_the_page_chains_store_then_analyze_for_a_course(student):

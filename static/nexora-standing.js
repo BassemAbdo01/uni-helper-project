@@ -129,9 +129,50 @@
       : ' This is not your official grade.');
   }
 
+  /* The confirm card's sentence: what this policy would say, if it is right.
+     It lives here for the same reason `standingLine` does -- the workspace
+     and the calculator both ask a student to confirm a detected policy, and
+     a phrasing per page is how one screen came to say "Enter the remaining
+     required marks" while the other said "Enter the remaining marks to get
+     an official result".
+
+     **Every branch is conditional, and that is not decoration.** The figure
+     comes from the same engine with the confirmed check skipped, so it is
+     genuinely what they will get -- but until they say the policy is right
+     it is a reading of their outline and not their grade.
+     `_compute_official_result` refuses every other caller for exactly that
+     reason, and a sentence here that dropped the "if" would undo that
+     refusal on the one screen where the student has least reason to doubt
+     it. */
+  function previewLine(d) {
+    if (!d) return 'Confirm this and Nexora will calculate your grade as marks arrive.';
+    var note = standingNote(d);
+    if (d.official_status === 'FAIL') {
+      return 'If this is right, a mandatory rule in it is not satisfied. '
+        + 'Check the rule before you confirm.';
+    }
+    if (d.official_grade !== null && d.official_grade !== undefined) {
+      return 'If this is right, your grade for the course is '
+        + Number(d.official_grade).toFixed(2) + '%'
+        + (d.letter_grade ? ' (' + escText(d.letter_grade) + ')' : '') + '.';
+    }
+    if (note) {
+      return 'If this is right, you are at ' + note.value + ' so far — '
+        + note.line.charAt(0).toLowerCase() + note.line.slice(1);
+    }
+    /* Nothing marked yet, which is the normal state in September and the
+       commonest moment to be confirming. `current_on_completed` is 0 rather
+       than null here, so printing the figure would say "0.00% so far" on a
+       course nobody has been graded in -- the trap `standingNote` already
+       guards, and the reason this branch says nothing numeric at all. */
+    return 'Nothing has been marked yet. Confirm this and Nexora will '
+      + 'calculate your grade as marks arrive.';
+  }
+
   window.NexoraStanding = {
     standingNote: standingNote,
     headlineHtml: headlineHtml,
     standingLine: standingLine,
+    previewLine: previewLine,
   };
 })();

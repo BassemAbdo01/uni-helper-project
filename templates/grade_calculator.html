@@ -397,7 +397,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 </section>
 
 <section class="card" id="policyPanel" hidden>
-  <header><div><span class="k">Official result</span><h2 id="policyCourse">Grading policy</h2></div></header>
+  <header><div><span class="k" id="policyKicker">Official result</span><h2 id="policyCourse">Grading policy</h2></div></header>
   <div class="body pad">
     <div class="official" id="official"></div>
     <div class="rules" id="passRules"></div>
@@ -733,7 +733,15 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 
   async function readResponse(res) {
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+    if (!res.ok) {
+      // The BODY travels with the error, not only its message. A 409 on the
+      // official result carries the confirm card's preview, and throwing a
+      // bare Error dropped it -- so the card fell back to the no-marks
+      // sentence on a course with marks in it.
+      const problem = new Error(data.error || `Request failed (${res.status})`);
+      problem.payload = data;
+      throw problem;
+    }
     return data;
   }
 
@@ -824,19 +832,29 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       // place for grades; sending a student to another page to press one
       // button, with no link to it, read as the calculator being broken.
       $('policyPanel').hidden = false;
+      $('policyKicker').textContent = 'Detected grading policy';
+      $('policyCourse').textContent = `${course} — does this look right?`;
       $('official').className = 'official';
+      const preview = (err.payload || {}).preview || null;
+      // On a 409 the preview sentence IS the message. Printing the server's
+      // "Confirm the detected grading policy before calculating official
+      // outcomes" above it puts an instruction over the thing that answers
+      // it, which is the review form in miniature.
       const why = Object.assign(document.createElement('p'),
-        { className: 'why', textContent: err.message });
+        { className: 'why',
+          textContent: (res.status === 409 && window.NexoraStanding)
+            ? window.NexoraStanding.previewLine(preview) : err.message });
       $('official').replaceChildren(why);
       $('passRules').replaceChildren();
       if (res.status === 409) {
-        const hint = document.createElement('p');
-        hint.className = 'why';
-        hint.textContent = 'Check the components below against your outline first. If they match, confirm and Nexora will calculate your official result.';
+        // One tap on something they can SEE. "Check the components below
+        // against your outline first" is an instruction to audit a list, and
+        // the sentence comes from `window.NexoraStanding` so this screen and
+        // the workspace cannot word it -- or compute it -- differently.
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn';
-        btn.textContent = 'Confirm this grading policy';
+        btn.textContent = 'Looks right';
         btn.onclick = async () => {
           btn.disabled = true;
           try {
@@ -848,12 +866,22 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
             showAlert(e.message, 'bad');
           }
         };
-        $('official').append(hint, btn);
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'btn quiet';
+        edit.textContent = "Something's wrong";
+        edit.onclick = () => {
+          const panel = $('fixPanel'), box = $('fixBox');
+          if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (box) box.focus({ preventScroll: true });
+        };
+        $('official').append(btn, edit);
       }
       return;
     }
 
     $('policyPanel').hidden = false;
+    $('policyKicker').textContent = 'Official result';
     $('policyCourse').textContent = `${course} — official result`;
     official = data;
     const status = data.official_status || 'INCOMPLETE';
@@ -1070,7 +1098,15 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
   /* ---------------- analysis ---------------- */
   async function readResponse(res) {
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+    if (!res.ok) {
+      // The BODY travels with the error, not only its message. A 409 on the
+      // official result carries the confirm card's preview, and throwing a
+      // bare Error dropped it -- so the card fell back to the no-marks
+      // sentence on a course with marks in it.
+      const problem = new Error(data.error || `Request failed (${res.status})`);
+      problem.payload = data;
+      throw problem;
+    }
     return data;
   }
 

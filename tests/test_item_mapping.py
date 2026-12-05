@@ -428,3 +428,77 @@ def test_improving_the_matcher_did_not_move_a_stored_calendar_id(client):
     assert nexora._frozen_stem("FinalExam") == "finalexam"
     # ...while the matcher reads it as the two words it is
     assert nexora._assessment_stem("FinalExam") == "final exam"
+
+
+# --------------------------------------------------------------------------
+# a numbered item belongs to the SAME-numbered component, or to a family
+# --------------------------------------------------------------------------
+#
+# The end-to-end shapes are corpus cases N7-N10. These pin the string rules
+# underneath them one at a time, because the corpus could not: with every
+# case written and passing, five of the eight rules could be switched off
+# without a single red. A rule nothing fails for is a rule nobody is keeping.
+
+
+def placed(item, *components):
+    return nexora._match_assessment(item, {c: c for c in components})
+
+
+def test_the_family_tier_checks_the_number_too():
+    """Not only the first tier. The reported MATH1005B case is decided by
+    `_stems_match`, so a gate on that tier alone looks sufficient and leaves
+    `_belongs_to_family` free to reach "Lab 10" with Lab 1's mark -- which it
+    did, because `_assessment_stem("Lab 10")` is "lab" and a numbered
+    component was being read as a family.
+
+    This shape reaches the family tier and nothing else: "lab" does not prefix
+    "weekly lab", so the first tier refuses, and only the family rule's
+    suffix direction can place it.
+    """
+    assert placed("Lab 1", "Weekly Lab 1", "Weekly Lab 10") == "Weekly Lab 1"
+    assert placed("Lab 10", "Weekly Lab 1", "Weekly Lab 10") == "Weekly Lab 10"
+
+
+def test_a_number_that_states_a_RULE_is_not_an_index():
+    """"Tests 1-4" is a group and every test belongs to it. Reading the 4 as
+    an index would leave three of four marks with nowhere to go, which is a
+    component that silently never fills -- and the trailing-number test alone
+    cannot see it, because the name ends in a number. Two numbers is the
+    signal."""
+    assert nexora._component_index("Tests 1-4") is None
+    for number in (1, 2, 3, 4):
+        assert placed("Test %d" % number, "Tests 1-4") == "Tests 1-4"
+
+
+def test_an_index_is_written_last_and_anything_else_is_a_title():
+    """"Unit 3 Assignments" is the third unit's assignments -- a group of
+    them -- not assignment number three. A number with words after it is part
+    of a name, so the component carries no index and takes every instance."""
+    assert nexora._component_index("Unit 3 Assignments") is None
+    assert placed("Assignment 1", "Unit 3 Assignments") == "Unit 3 Assignments"
+    # ...while the same number written last IS an index
+    assert nexora._component_index("Assignment 3") == 3
+    assert placed("Assignment 1", "Assignment 3") is None
+
+
+def test_a_price_in_the_name_is_not_a_number_the_match_may_use():
+    """The reported items were "Test 1 (out of 30)". The first number is the
+    instance either way, so the item side survives without stripping -- the
+    COMPONENT side does not. An outline transcribed as "Quiz 1 (out of 20)"
+    carries two numbers, which reads as a group, and a group takes every
+    quiz: Quiz 2's mark lands on Quiz 1, the reported bug arriving from the
+    other side of the comparison."""
+    assert nexora._component_index("Quiz 1 (out of 20)") == 1
+    assert placed("Quiz 2", "Quiz 1 (out of 20)", "Quiz 2 (out of 20)") == "Quiz 2 (out of 20)"
+
+
+def test_a_course_codes_digits_are_not_an_instance_number():
+    """A deadline's own title reaches `_match_assessment` through the id tier,
+    and a university prints the course code on it. Unstripped, the item's
+    number reads as 2004 and a component called "Lab 9" is refused -- which
+    was already true of `_instance_head` before the number rule existed, so
+    "SYSC2004A Lab 09" reached no component at all."""
+    assert nexora._item_index("SYSC2004A Lab 09") == 9
+    assert placed("SYSC2004A Lab 09", "Lab 9", "Lab 10") == "Lab 9"
+    # Four digits exactly, and the item keeps a three-digit number of its own.
+    assert nexora._item_index("Test 100") == 100

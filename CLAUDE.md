@@ -2438,6 +2438,83 @@ row that was already there still present.
 Every rule above was confirmed load-bearing by disabling it and watching
 exactly its own tests go red in `tests/test_outline_finder.py`.
 
+## Confirming a detected policy is one tap, not a review form
+
+Asked for directly: *"when an analysis is ready, show the student their grade
+preview with one clear 'Looks right' button, and 'Something's wrong' for
+edits. One tap, not a review form."*
+
+What was there asked a student to audit every component, every pass rule,
+every selection rule and every alternative scheme as editable chips, with the
+button underneath -- on the first screen of a new account, which is the rule-2
+failure in so many words. And the thing that actually answers *is this right*
+is not the chips. It is the OUTCOME: the scheme in a line, and, where any
+marks exist, where it puts them.
+
+**`preview=True` on `_compute_official_result` skips exactly ONE thing: the
+refusal to answer about an unconfirmed policy.** Everything else -- the pass
+rules, the bonus handling, the option eligibility -- is the same engine, so
+the figure on the card is the figure they get. A second arithmetic for the
+preview would be this file's oldest bug at the worst possible moment: two
+numbers for one student, on the screen where they are deciding whether to
+trust any of them. `test_the_previewed_figure_is_the_figure_they_get_after_
+confirming` pins it by computing with the flag, confirming, computing without
+it, and demanding the two projections be identical.
+
+**The refusal itself is untouched and has to stay that way.** An unconfirmed
+policy is Nexora's reading of an outline, and reporting a grade from one is
+the refusal `_grades_overview`, the dashboard card and the planner all rest
+on. Both directions were confirmed load-bearing: delete the refusal and two
+tests go red, make `preview` inert and five do.
+
+**The sentence lives in `static/nexora-standing.js` (`previewLine`), with
+`standingLine`.** Two screens ask this question -- the workspace's Grades tab
+and the grade calculator's 409 -- and a phrasing per page is the
+`INCOMPLETE · —` against `80.00% · A-` bug arriving through the confirm card.
+**Every branch is conditional**, because the figure is real and the policy is
+still a reading: dropping the "if" would undo the server's refusal on the one
+screen with least reason to doubt it. Nothing marked prints no figure at all
+-- `current_on_completed` is 0 rather than null, so a card saying "0.00% so
+far" on a course nobody has been graded in is the `standingNote` trap one
+level up.
+
+**`_standing_projection` is the contract.** `_grades_overview` had its own
+inline copy of the same field list; both read it now, so a fourth screen
+cannot grow a fifth opinion out of the engine's internals.
+`_policy_preview` returns None for a confirmed policy, for no policy, and for
+an outline shape the engine cannot answer about -- a card is worth losing, a
+page is not.
+
+Four things found by driving it, each a claim the app was making and could
+not support:
+
+- **"Official result" over a policy nobody had confirmed.** The eyebrow was
+  static markup, so the card asking *is this right* wore the heading of the
+  answer. It is `policyKicker` now and both paths set it.
+- **"Review every component and rule below against your outline"** -- the
+  stored `accuracy_notice`, printed above a detail section that is now
+  collapsed. The instruction survived the form it belonged to. It moved
+  INSIDE `policyDetail`, where the rules are, and what stands over the card
+  is the one claim true with nothing expanded: Nexora read this, so check it.
+- **"Save your marks to calculate every grading option"**, said to a student
+  with half their course marked. The workspace swallowed the 409 with
+  `.catch(()=>{})` and left the card's own empty state, directly below a
+  preview reading "you are at 82.00% so far". `unconfirmedNote` is the one
+  sentence both callers use, and it names no button -- the old one said
+  *Click "Confirm detected grading policy"* long after that button had been
+  renamed.
+- **Confirming never refreshed the page.** `refreshGrades()` sets
+  `location.href` to the same URL plus `#workspace-tabs`, and a hash-only
+  change is a same-document navigation. Harmless while the section ended at
+  "Confirmed ✓"; not harmless once the heading above goes on asking "Does
+  this look right?" after the student has answered. It reloads, as
+  `savePolicyCorrections` already did.
+
+**No auto-confirming.** Bassem's own line, and it is the rule the rest of
+this file is built on -- `_compute_official_result` refuses an unconfirmed
+policy precisely so that nobody's grade rests on a reading they never saw.
+The card makes saying yes cost one tap; it never says yes for them.
+
 ## Who teaches the course
 
 `instructor`, `instructor_email`, `office_hours`, `office_location` on the
@@ -3453,6 +3530,85 @@ matched "Final Exam" without the case split, and three others seeded
 asserting that an untouched row was untouched. A case that passes either way
 pins nothing.
 
+### A numbered item belongs to the same-numbered component, or to a family
+
+Reported from a production `--plan` run. MATH1005B publishes **"Test 1 (out of
+30)", "Test 2 (out of 30)" and "Test 3 (out of 25)"** and all three were
+filed under **Test 1** -- two of those marks belonged to a different
+assessment, and the three carry different maxima, so the wrong one is not even
+arithmetically harmless.
+
+**The cause is a rule this file already documents as deliberate.**
+`_stem_tail` strips numbers so that "Unit 2 Test" can find a component called
+"Unit tests". The price is that those three items stem to the *identical*
+`test out of` -- the number gone and "(out of N)" left behind as words -- so
+`_stems_match` answered every one of them with whichever component came
+first. `_belongs_to_family` had the same hole from the other side:
+`_assessment_stem("Lab 10")` is "lab", so **"Lab 1" reached a component
+called "Lab 10"**.
+
+So the number is checked BESIDE the name rather than inside it, and the strip
+stays exactly as it was. `_numbers_agree(item, component)` gates all three
+tiers -- not one, because the reported bug is decided by the FIRST tier, where
+the stems are identical and the family rule is never reached:
+
+- a component with **no index is a family or a group** -- "Tests", "Labs",
+  "Tests 1-4" -- and any numbered instance may join it. That is what
+  `_belongs_to_family` exists for and nothing about it changes.
+- where both carry an index they must be the **same**. Lab 1 is not Lab 10,
+  Assignment 1 is not Assignment 12, Midterm 1 is not Midterm 2.
+- a numbered component and an **unnumbered item is a guess**: a bare
+  "Midterm" against a scheme holding "Midterm 1" and "Midterm 2" could be
+  either, so it stays uncovered and is listed. `_evaluate_pass_rules`' rule,
+  where "cannot say" and "no" must not share an answer.
+
+**`_item_index` and `_component_index` are deliberately asymmetric**, because
+the two sides are asked different questions -- *which instance are you* and
+*are you an instance at all*:
+
+- the ITEM's is the **first** free-standing number, the convention
+  `_instance_head` already follows: "Assignment 6 (Midterm 2 Practice)" is the
+  sixth assignment, not the second midterm.
+- the COMPONENT's is **exactly one number, standing last**. Both halves are
+  load-bearing. "Tests 1-4" and "Best 3 of 4 Tests" are GROUPS whose numbers
+  state a RULE, and reading one as an index leaves three marks in four with
+  nowhere to go -- a component that silently never fills. A trailing number is
+  not enough on its own, since "Best 3 of 4" ends in one too. And a number
+  with words after it is a title: "Unit 3 Assignments" is the third unit's
+  assignments, not assignment three.
+
+Two numbers are removed before any of this is read, and both substitutions run
+on the RAW string, before `_split_camel`, because the split breaks the pattern
+into pieces it can no longer see whole:
+
+- **a pricing parenthetical** (`_PRICED_PAREN`): "(out of 30)", "(5 marks)",
+  "(20%)". The item side survives without it, since the first number is still
+  the instance -- it is the COMPONENT side that needs it, because an outline
+  transcribed as "Quiz 1 (out of 20)" carries two numbers, reads as a group,
+  and a group takes every quiz. The reported bug arriving from the other side
+  of the comparison.
+- **a course code** (`_CODE_LIKE`): a deadline's own title reaches
+  `_match_assessment` through the id tier and a university prints the code on
+  it, so "SYSC2004A Lab 09" read as instance **2004**. Four digits exactly and
+  at most one space, so "Test 100" keeps its number. This one was already
+  wrong in `_instance_head` before the number rule existed -- that title
+  reached no component at all -- so `_instance_head` reads a
+  `_numberless_name` now too.
+
+A bare **"Best 3 of 4" has never matched by name** and still does not: it
+names no assessment, and connecting it to a test is `selection_rules` and
+`source_group`'s job. The corpus case says so, because a reader would
+otherwise take the case as a claim that it does.
+
+Corpus cases N7-N10 are the end-to-end shapes. **The teeth check is why there
+are unit tests beside them**: with all four corpus cases written and passing,
+five of the eight rules could be switched off without a single red -- the
+family-tier gate, the group-number guard, the final-token rule and both
+substitutions. The corpus shapes are decided by the first tier before the
+others are reached, so each rule underneath now has its own direct test in
+`tests/test_item_mapping.py`. A rule nothing fails for is a rule nobody is
+keeping.
+
 ### A better matcher only reaches rows synced after it, unless something goes back
 
 `mapped_to` is written at SYNC time, so every rule in the two sections above
@@ -3521,6 +3677,36 @@ existed to catch. The suite was undoing the defect it was meant to find,
 which is the `test_a_what_if_writes_nothing_at_all` lesson arriving one
 feature over. It commits inside the plan's own session now, and asserts
 `db.session.dirty` is empty, which pins the mechanism rather than its effect.
+
+**`GRADE_RULES=legacy` rolls the MATCHER back too, and the script refuses to
+`--apply` under it.** That is not obvious from the flag's name:
+`_match_assessment` has a legacy branch, so under the rollback this
+re-decides every row with the OLD matcher and writes those answers over the
+new ones -- a regression, committed, on the one path whose whole purpose is
+repair. And the rollback being set is exactly the state someone reaches for
+this script in. Measured on a copy of the dev database: the legacy plan would
+have taken **three** mappings off rows that have them, and left 23 items
+uncovered against 20. `--plan` is still allowed, so the difference can be
+measured.
+
+`scripts/remap_grade_items.py` also answers **why a course has no scheme to
+map onto**, because "74 of 90" is a number nobody can act on and the states
+behind it want different things done: no outline document found, a document
+nobody has analysed, or an analysis stating no components. `_why_no_scheme`
+reads it off the same facts the app does.
+
+**Confirmation is deliberately not one of those answers.**
+`_component_catalogue` reads `input_components` whether or not the policy was
+confirmed, so an unconfirmed analysis maps marks perfectly well -- what it
+cannot do is report a GRADE, which is `_compute_official_result`'s own refusal
+and is right. Guessing that confirmation was the blocker would have sent a fix
+at the wrong thing entirely, so the count is reported beside the reasons
+rather than folded into them.
+
+What legacy loses is the **aggregate and family tiers**, not the case split:
+`_assessment_stem` applies `_split_camel` whatever the flag says, so
+`FinalExam` is placed either way and the first version of that test pinned
+nothing. `Midterm_Total` is the shape that regresses.
 
 ### A weight is never a max score, anywhere
 

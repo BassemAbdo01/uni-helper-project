@@ -72,6 +72,19 @@ def _readonly(db):
     return True
 
 
+def _is_confirmed(nexora, user_id, course):
+    """Whether the saved policy has been confirmed by the student."""
+    profile = nexora.CourseOutlineProfile.query.filter_by(
+        user_id=user_id, course_full=course).first()
+    if profile is None:
+        return False
+    try:
+        import json
+        return bool(json.loads(profile.grading_json or "{}").get("confirmed"))
+    except Exception:                                            # noqa: BLE001
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database-url", default="")
@@ -102,6 +115,22 @@ def main():
     import app as nexora
 
     write = bool(args.apply)
+    # **`GRADE_RULES=legacy` turns the matcher back too**, and that is not
+    # obvious from the flag's name: `_match_assessment` has a legacy branch,
+    # so under it this script re-decides every row with the OLD matcher and
+    # writes those answers over the new ones -- a regression, committed, on
+    # the one path whose whole purpose is repair. `--plan` is allowed so the
+    # difference can be measured; `--apply` is refused, because the rollback
+    # flag being set on Render is exactly the state in which someone would
+    # reach for this.
+    if nexora.GRADE_RULES_LEGACY:
+        print("rules    : LEGACY (GRADE_RULES=legacy is set in this shell)")
+        if write:
+            print("Refusing to --apply under the legacy rules: the matcher is "
+                  "rolled back too, so this would write the OLD mapping over "
+                  "the new one. Unset GRADE_RULES and run it again.")
+            return 2
+
     with nexora.app.app_context():
         guarded = False if write else _readonly(nexora.db)
         print("database : %s" % str(nexora.db.engine.url).split("@")[-1])
@@ -124,6 +153,8 @@ def main():
         moved = []
         clean = 0
         no_scheme = 0
+        unconfirmed = 0
+        reasons = {}
         total = {"rows": 0, "gained": 0, "changed": 0, "cleared": 0,
                  "kept": 0, "unmapped": 0}
         for index, (user_id, course) in enumerate(pairs):
@@ -144,7 +175,21 @@ def main():
             # states it rather than leaving it to be inferred from counts.
             if not out["scheme"]:
                 no_scheme += 1
+                # "74 of 90 have no scheme" is a number nobody can act on,
+                # and the states behind it want different things done. Asked
+                # of the server so the answer comes from the same facts the
+                # app reads, rather than from a second opinion assembled here.
+                try:
+                    why = nexora._why_no_scheme(user_id, course)
+                except Exception as exc:                         # noqa: BLE001
+                    why = "could not be determined (%s)" % type(exc).__name__
+                reasons[why] = reasons.get(why, 0) + 1
                 continue
+            # A separate axis, and deliberately not one of the reasons above:
+            # mapping reads the components whether or not the policy was
+            # confirmed. What an unconfirmed policy blocks is the GRADE.
+            if not _is_confirmed(nexora, user_id, course):
+                unconfirmed += 1
             if not out["moves"]:
                 clean += 1
                 continue
@@ -179,6 +224,22 @@ def main():
                  "decides whether it may be written -- a mark the student typed is",
                  "a conflict and is left exactly as it was.",
                  ""]
+        if reasons:
+            lines += ["## Why %d courses have no scheme to map onto" % no_scheme, "",
+                      "Each state wants something different done about it, so they are",
+                      "counted apart rather than together.", ""]
+            for why, count in sorted(reasons.items(), key=lambda kv: -kv[1]):
+                lines.append("- **%d** -- %s" % (count, why))
+            lines += ["",
+                      "**Confirmation is not one of these.** `_component_catalogue`",
+                      "reads the analysis whether or not the policy was confirmed, so",
+                      "an unconfirmed analysis maps marks perfectly well. What it",
+                      "cannot do is report a GRADE, which is a separate refusal and",
+                      "the right one. Of the %d courses that DO have a scheme, **%d**"
+                      % (clean + len(moved), unconfirmed),
+                      "carry a policy the student has never confirmed -- so their marks",
+                      "are filed correctly and no grade is reported from them.",
+                      ""]
         if write:
             lines[1:1] = ["", "**Applied.** The mappings below were written."]
         for item in sorted(moved, key=lambda m: (m["course"], m["user_id"])):

@@ -983,6 +983,69 @@ def _dashboard_course_grades(user_id, codes):
 # one more place to look.
 _STANDING_FIELDS = ("official_grade", "letter_grade", "official_status", "mode",
                     "completed_weight", "current_on_completed", "remaining_weight")
+# What `standingNote` needs from a multi-option course, and nothing else. The
+# whole option carries its components, its pass rules and its own breakdown,
+# none of which a one-line figure reads.
+_STANDING_OPTION_FIELDS = ("option_name", "eligible", "standing", "counted_weight")
+
+
+def _standing_projection(result):
+    """The fields `window.NexoraStanding` reads, and no more.
+
+    Four screens now print a course's standing -- the workspace, the
+    calculator, the Grades overview and the confirm card -- and every one of
+    them reads this projection of the SAME engine result. A screen that
+    assembled its own view of it is how `INCOMPLETE · —` came to sit beside
+    `80.00% · A-` for one student in one minute.
+    """
+    out = {k: result.get(k) for k in _STANDING_FIELDS}
+    out["best_option"] = {
+        "option_name": (result.get("best_option") or {}).get("option_name") or ""}
+    out["options"] = [
+        {"option_name": o.get("option_name") or "", "eligible": bool(o.get("eligible")),
+         "standing": o.get("standing"), "counted_weight": o.get("counted_weight")}
+        for o in (result.get("options") or [])]
+    return out
+
+
+def _policy_preview(user_id, course):
+    """What a student is shown to decide whether a detected policy is right.
+
+    **Confirming has to be one tap on something they can see.** The review
+    section asks them to audit every component, every pass rule and every
+    piece of detected grading logic as editable chips, with the button
+    underneath -- which is a form, and a form on the first screen of a new
+    account is the rule-2 failure ("if a new user needs it explained, it is
+    broken"). What actually answers "is this right" is the OUTCOME: the
+    scheme in a line, and where any marks exist, where it puts them.
+
+    It is the same engine with `preview=True`, so the figure here is the
+    figure they get after confirming. A second arithmetic for the preview
+    would be this file's oldest bug wearing a new hat -- two numbers for one
+    student, one of them shown at the exact moment they are deciding whether
+    to trust Nexora at all.
+
+    None when there is no unconfirmed policy to preview, or when the engine
+    cannot answer -- an outline shape this has never met costs the card, never
+    the page.
+    """
+    profile = CourseOutlineProfile.query.filter_by(user_id=user_id,
+                                                   course_full=course).first()
+    if profile is None:
+        return None
+    try:
+        analysis = json.loads(profile.grading_json or "{}")
+    except Exception:                                            # noqa: BLE001
+        return None
+    if analysis.get("confirmed"):
+        return None
+    try:
+        result, error = _compute_official_result(user_id, course, preview=True)
+    except Exception:                                            # noqa: BLE001
+        return None
+    if error or not result:
+        return None
+    return _standing_projection(result)
 
 
 def _grades_overview(user_id, courses):
@@ -1040,14 +1103,7 @@ def _grades_overview(user_id, courses):
             out.append(card)
             continue
         card["state"] = "ok"
-        card["result"] = {k: result.get(k) for k in _STANDING_FIELDS}
-        # The two shapes the module needs beyond the flat fields.
-        card["result"]["best_option"] = {
-            "option_name": (result.get("best_option") or {}).get("option_name") or ""}
-        card["result"]["options"] = [
-            {"option_name": o.get("option_name") or "", "eligible": bool(o.get("eligible")),
-             "standing": o.get("standing"), "counted_weight": o.get("counted_weight")}
-            for o in (result.get("options") or [])]
+        card["result"] = _standing_projection(result)
         card["failed_rule"] = next((r.get("message") for r in (result.get("pass_rules") or [])
                                     if r.get("passed") is False), "")
         out.append(card)
@@ -8969,8 +9025,13 @@ def _instance_head(name):
     So the head is whatever stands BEFORE the first number, stemmed. The FIRST
     one, because "Assignment 6 (Midterm 2 Practice)" is the sixth assignment
     and not the second midterm.
+
+    It reads a `_numberless_name`, so a course code's four digits are not
+    taken for the instance number. A deadline's own title reaches here through
+    the id tier and a university prints the code on it, so "SYSC2004A Lab 09"
+    used to come back with a head of "sysc" and reach no component at all.
     """
-    words = re.sub(r"[^a-z0-9]+", " ", _split_camel(name).lower()).split()
+    words = re.sub(r"[^a-z0-9]+", " ", _numberless_name(name).lower()).split()
     head = []
     for word in words:
         if word.isdigit() or re.fullmatch(r"[ivx]{1,4}", word):
@@ -9007,6 +9068,105 @@ def _belongs_to_family(item_name, component_name):
             or all(_same_token(x, y) for x, y in zip(a, b[len(b) - len(a):])))
 
 
+# A parenthetical that PRICES an assessment rather than naming it: "Test 2
+# (out of 30)", "Quiz 3 (5 marks)", "Essay (20%)". It has to come off before
+# any number is read, or the denominator is taken for the instance number --
+# and before the stem is built, or "out of" becomes part of the name, which is
+# how "Test 1", "Test 2" and "Test 3" all stemmed to `test out of` and
+# `_stems_match` answered every one of them with Test 1.
+_PRICED_PAREN = re.compile(
+    r"[\(\[]\s*(?:out\s*of\s*)?\d+(?:\.\d+)?\s*"
+    r"(?:%|marks?|points?|pts?\.?|each)?\s*[\)\]]", re.I)
+# A course code, which carries four digits that are not an instance number.
+# A deadline's own title reaches `_match_assessment` through the id tier and a
+# university prints the code on it ("SYSC2004A Lab 09"), so without this the
+# item's number reads as 2004 and a component called "Lab 9" is refused. Four
+# digits exactly, and at most one space: "Test 100" keeps its number.
+_CODE_LIKE = re.compile(r"\b[A-Za-z]{2,8}\s?\d{4}[A-Za-z]?\b")
+
+
+def _numberless_name(name):
+    """A name with the numbers that are not instance numbers taken out.
+
+    Both substitutions run on the RAW string, before `_split_camel`, because
+    the split breaks a course code into pieces the pattern can no longer see
+    whole: "SYSC2004A" becomes "SYSC 2004 A", and removing "SYSC 2004" leaves
+    a stray "A" standing in front of the name.
+    """
+    raw = _CODE_LIKE.sub(" ", _PRICED_PAREN.sub(" ", str(name or "")))
+    return _split_camel(raw)
+
+
+def _item_index(name):
+    """Which instance of its series a grade item is, or None.
+
+    The FIRST free-standing number, which is the convention `_instance_head`
+    already follows and for the same reason: "Assignment 6 (Midterm 2
+    Practice)" is the sixth assignment and not the second midterm.
+    """
+    found = re.search(r"(?<![A-Za-z0-9])(\d{1,3})(?![A-Za-z0-9])",
+                      _numberless_name(name))
+    return int(found.group(1)) if found else None
+
+
+def _component_index(name):
+    """The number that makes a COMPONENT a numbered instance, or None.
+
+    Stricter than `_item_index`, and deliberately asymmetric, because the two
+    sides are being asked different questions. An item is asked *which
+    instance are you*; a component is asked *are you an instance at all, or a
+    family*. Exactly one number, standing as the final token:
+
+      * **"Best 3 of 4" and "Average of best two written tests" are
+        GROUPS.** Their numbers describe a RULE, and reading one as an index
+        would stop every real test reaching the group it belongs to -- which
+        is the selection-rule machinery `_evaluate_option` depends on. Two
+        numbers is the signal, and a trailing number is not enough on its
+        own, since "Best 3 of 4" ends in one too.
+      * a number with words after it is part of a title rather than an index.
+
+    A component with no index is a family and accepts any instance, which is
+    what `_belongs_to_family` exists for.
+    """
+    clean = _numberless_name(name)
+    if len(re.findall(r"(?<![A-Za-z0-9])\d{1,3}(?![A-Za-z0-9])", clean)) != 1:
+        return None
+    found = re.search(r"(?<![A-Za-z0-9])(\d{1,3})\s*$", clean.strip())
+    return int(found.group(1)) if found else None
+
+
+def _numbers_agree(item_name, component_name):
+    """Whether a numbered item and a numbered component name the same thing.
+
+    `_stem_tail` strips numbers on purpose, so that "Unit 2 Test" can find a
+    component called "Unit tests" -- and the price of that, reported from a
+    real MATH1005B grade book, is that **"Test 1 (out of 30)", "Test 2 (out
+    of 30)" and "Test 3 (out of 25)" were all filed under Test 1**. Two of
+    those marks belonged to a different assessment, on the page whose whole
+    job is being right about marks. `_belongs_to_family` had it too: "Lab 1"
+    reached a component called "Lab 10".
+
+    So the number is checked on its own, beside the name and not inside it:
+
+      * a component with no index is a FAMILY or a group -- "Tests", "Labs",
+        "Best 3 of 4" -- and any numbered instance may join it.
+      * where both carry one they must be the SAME. "Lab 1" is not "Lab 10",
+        "Assignment 1" is not "Assignment 12", "Midterm 1" is not "Midterm 2".
+      * a numbered component and an unnumbered item is a GUESS: a bare
+        "Midterm" against a scheme holding "Midterm 1" and "Midterm 2" could
+        be either, and picking one files somebody's mark under the wrong
+        assessment. Refused, and the item is listed for the student.
+
+    It gates every tier rather than one, because the first tier is where the
+    reported bug actually happened -- all three items had the identical stem,
+    so `_stems_match` answered before the family rule was ever reached.
+    """
+    comp = _component_index(component_name)
+    if comp is None:
+        return True
+    return _item_index(item_name) == comp
+
+
 def _match_assessment(title, table):
     """Find the entry in `table` that this piece of work belongs to.
 
@@ -9041,17 +9201,17 @@ def _match_assessment(title, table):
         if GRADE_RULES_LEGACY:
             if other and (other == stem or other in stem or stem in other):
                 return value
-        elif _stems_match(stem, other):
+        elif _stems_match(stem, other) and _numbers_agree(title, name):
             return value
     if GRADE_RULES_LEGACY:
         return None
     rolled = _drop_aggregate_word(stem)
     if rolled and rolled != stem:
         for name, value in ordered:
-            if _stems_match(rolled, _assessment_stem(name)):
+            if _stems_match(rolled, _assessment_stem(name)) and _numbers_agree(title, name):
                 return value
     for name, value in ordered:
-        if _belongs_to_family(title, name):
+        if _belongs_to_family(title, name) and _numbers_agree(title, name):
             return value
     return None
 
@@ -10969,6 +11129,10 @@ def course_workspace(course_code):
         outline_profile=outline_profile,
         study_artifacts=study_artifacts,
         outline_analysis=outline_analysis,
+        # What the confirm card shows instead of asking the student to audit
+        # a form. None where there is nothing to confirm, which is also what
+        # hides the card.
+        policy_preview=_policy_preview(current_user.id, course),
         updates=updates,
         next_assignment=next_assignment,
         grading_scale_configured=grading_scale_profile.get("configured", False),
@@ -12400,7 +12564,7 @@ def _hypothetical_rows(rows, overrides):
 
 
 def _compute_official_result(user_id, course, target=None, assumed_other_average=100.0,
-                             hypothetical=None):
+                             hypothetical=None, preview=False):
     """Single source of truth for a student's official grade, pass/fail
     status, and pass-rule results for a course.
 
@@ -12422,6 +12586,16 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     displays. It never recomputes its own version of the math; it's the only
     place the math lives.
 
+    `preview=True` skips ONE thing: the refusal to answer about a policy
+    nobody has confirmed. Nothing else changes, because nothing else may --
+    the figure a student is shown before confirming has to be the figure they
+    get after, or the preview is a sales pitch for a different answer. It
+    exists so that confirming can be one tap on something they can SEE
+    instead of a form they have to audit, and the only caller is the confirm
+    card. `_compute_official_result` still refuses every other caller, which
+    is the rule that keeps an unconfirmed reading out of the dashboard, the
+    planner and Ask.
+
     Returns (result_dict, error) where error is None on success, or
     (message, status_code, confirmation_required) on failure.
     """
@@ -12438,7 +12612,7 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     profile=CourseOutlineProfile.query.filter_by(user_id=user_id,course_full=course).first()
     try: analysis=json.loads(profile.grading_json or '{}') if profile else {}
     except Exception: analysis={}
-    if profile and analysis.get('confirmed') is False:
+    if profile and analysis.get('confirmed') is False and not preview:
         return None, ('Confirm the detected grading policy before calculating official outcomes.',409,True)
     row_map=_grade_row_map(rows)
     # The breakdown and the pass rules are answered from the SAME record per
@@ -12613,7 +12787,16 @@ def grade_outcomes(course_code):
     if error:
         message,status,confirmation_required=error
         payload={'error':message}
-        if confirmation_required: payload['confirmation_required']=True
+        if confirmation_required:
+            payload['confirmation_required']=True
+            # The one place that refuses is the one place that can offer the
+            # preview, so confirming costs no extra round trip -- and the
+            # calculator and the workspace show the SAME figure, computed by
+            # the same engine, because a confirm card that differed between
+            # the two screens is the `INCOMPLETE · —` against `80.00% · A-`
+            # bug arriving at the moment a student decides whether to trust
+            # any of it.
+            payload['preview']=_policy_preview(current_user.id,course)
         return jsonify(payload),status
     return jsonify(result)
 
@@ -16926,6 +17109,43 @@ def _grade_needs_confirming(row):
     points = _lms_float(getattr(row, "points", None))
     return (points is not None and abs(points) <= 0.0001
             and not str(getattr(row, "displayed", "") or "").strip())
+
+
+def _why_no_scheme(user_id, course):
+    """Why a course with a grade book has no component to map a mark onto.
+
+    "74 of 90 courses have no scheme" is a number nobody can act on, and the
+    three states behind it want three different things done: a course with no
+    outline document needs the student to sync or point at one, a document
+    nobody has analysed needs an analysis, and an analysis stating no
+    components needs a better reading.
+
+    **Confirmation is deliberately not one of the answers.**
+    `_component_catalogue` reads `input_components` whether or not the policy
+    was confirmed, so an unconfirmed analysis maps marks perfectly well --
+    what it cannot do is report a GRADE, which is `_compute_official_result`'s
+    own refusal and is right. Guessing that confirmation was the blocker
+    would have sent the fix at the wrong thing entirely, so the count is
+    returned beside the reason rather than folded into it.
+    """
+    profile = CourseOutlineProfile.query.filter_by(user_id=user_id,
+                                                   course_full=course).first()
+    if profile is not None:
+        try:
+            analysis = json.loads(profile.grading_json or "{}")
+        except Exception:                                        # noqa: BLE001
+            return "analysed, but the saved analysis will not parse"
+        stated = (analysis.get("input_components") or analysis.get("components") or [])
+        if not stated:
+            return "analysed, but the analysis states no components"
+        return "has components after all"
+    candidates = _outline_candidates(user_id, course)
+    if candidates:
+        confident = [c for c in candidates if c.get("confident")]
+        if confident:
+            return "an outline is on file, named plainly, and was never analysed"
+        return "a possible outline is on file and nothing has vouched for it"
+    return "no outline document has been found for this course"
 
 
 def _remap_grade_items(user_id, course, write=False):

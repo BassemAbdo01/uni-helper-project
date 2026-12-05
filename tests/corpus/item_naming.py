@@ -220,4 +220,152 @@ CASES = [
                                 "Pre-course Quiz_2026", "Tutorial Attendance"],
         },
     },
+
+    # ----------------------------------------------------------------- N7
+    {
+        "slug": "a_numbered_item_goes_to_its_own_numbered_component",
+        "title": "MATH1005B: Test 1, 2 and 3 all filed under Test 1",
+        "course": "NAME1007A",
+        # Reported from a production --plan run. `_stem_tail` strips the
+        # number on purpose, so that "Unit 2 Test" can find "Unit tests" --
+        # and the cost is that all three of these stemmed to the identical
+        # `test out of` and `_stems_match` answered every one of them with
+        # the first component in the list. Two of these marks belonged to a
+        # different assessment, and the three carry DIFFERENT maxima, so the
+        # wrong one is not even arithmetically harmless.
+        "analysis": scheme([{"name": "Test 1", "weight": 25, "category": "exam"},
+                            {"name": "Test 2", "weight": 25, "category": "exam"},
+                            {"name": "Test 3", "weight": 20, "category": "exam"},
+                            _final(30)]),
+        "definitions": [
+            # "(out of N)" is how this grade book prices them. It has to come
+            # off before the stem is built, and the item's OWN number must
+            # survive -- the two halves of the same rule.
+            definition(1, "Test 1 (out of 30)", category=0, weight=None,
+                       max_points=30.0),
+            definition(2, "Test 2 (out of 30)", category=0, weight=None,
+                       max_points=30.0),
+            definition(3, "Test 3 (out of 25)", category=0, weight=None,
+                       max_points=25.0),
+            definition(9, "Final Exam", category=0, weight=None, max_points=100.0),
+        ],
+        # Deliberately far apart, so filing one under another is visible in
+        # the percentage rather than only in the mapping.
+        "values": [value(1, 27.0, 30.0), value(2, 15.0, 30.0),
+                   value(3, 5.0, 25.0)],
+        "expect": {
+            "components": {"Test 1": {"percent": 90.0, "pending": False,
+                                      "based_on": 1, "of": 1},
+                           "Test 2": {"percent": 50.0, "pending": False,
+                                      "based_on": 1, "of": 1},
+                           "Test 3": {"percent": 20.0, "pending": False,
+                                      "based_on": 1, "of": 1},
+                           "Final Exam": {"percent": None, "pending": True}},
+            "uncovered_items": [],
+        },
+    },
+
+    # ----------------------------------------------------------------- N8
+    {
+        "slug": "one_digit_and_two_digits_are_different_assessments",
+        "title": "Lab 1 is not Lab 10, and Assignment 1 is not Assignment 12",
+        "course": "NAME1008A",
+        # The family tier had this too: `_assessment_stem("Lab 10")` is "lab",
+        # so a numbered item reached a numbered component as though it were a
+        # group. The longest component name is tried first, which is what
+        # makes it land on the two-digit one -- "Lab 10" is longer than
+        # "Lab 1", so EVERY lab was filed under Lab 10.
+        "analysis": scheme([{"name": "Lab 1", "weight": 10, "category": "lab"},
+                            {"name": "Lab 10", "weight": 10, "category": "lab"},
+                            {"name": "Assignment 1", "weight": 15,
+                             "category": "assignment"},
+                            {"name": "Assignment 12", "weight": 15,
+                             "category": "assignment"},
+                            _final(50)]),
+        "definitions": [
+            definition(1, "Lab 1", category=0, weight=None, max_points=20.0),
+            definition(2, "Lab 10", category=0, weight=None, max_points=20.0),
+            definition(3, "Assignment 1", category=0, weight=None, max_points=40.0),
+            definition(4, "Assignment 12", category=0, weight=None, max_points=40.0),
+            definition(9, "Final Exam", category=0, weight=None, max_points=100.0),
+        ],
+        "values": [value(1, 20.0, 20.0), value(2, 10.0, 20.0),
+                   value(3, 36.0, 40.0), value(4, 12.0, 40.0)],
+        "expect": {
+            "components": {"Lab 1": {"percent": 100.0, "pending": False},
+                           "Lab 10": {"percent": 50.0, "pending": False},
+                           "Assignment 1": {"percent": 90.0, "pending": False},
+                           "Assignment 12": {"percent": 30.0, "pending": False},
+                           "Final Exam": {"percent": None, "pending": True}},
+            "uncovered_items": [],
+        },
+    },
+
+    # ----------------------------------------------------------------- N9
+    {
+        "slug": "an_unnumbered_item_never_picks_a_numbered_component",
+        "title": "A bare Midterm against a scheme holding Midterm 1 and 2",
+        "course": "NAME1009A",
+        # The direction that cannot be answered. A bare "Midterm" could be
+        # either of them, and picking one files a real mark under an
+        # assessment the student did not sit. So it stays uncovered and is
+        # listed -- `_evaluate_pass_rules`' rule, where "cannot say" and "no"
+        # must not share an answer.
+        "analysis": scheme([{"name": "Midterm 1", "weight": 20, "category": "exam"},
+                            {"name": "Midterm 2", "weight": 20, "category": "exam"},
+                            _final(60)]),
+        "definitions": [
+            definition(1, "Midterm 1", category=0, weight=None, max_points=50.0),
+            definition(2, "Midterm", category=0, weight=None, max_points=50.0),
+            definition(9, "Final Exam", category=0, weight=None, max_points=100.0),
+        ],
+        "values": [value(1, 45.0, 50.0), value(2, 20.0, 50.0)],
+        "expect": {
+            "components": {"Midterm 1": {"percent": 90.0, "pending": False,
+                                         "based_on": 1, "of": 1},
+                           "Midterm 2": {"percent": None, "pending": True},
+                           "Final Exam": {"percent": None, "pending": True}},
+            "uncovered_items": ["Midterm"],
+        },
+    },
+
+    # ---------------------------------------------------------------- N10
+    {
+        "slug": "a_group_component_still_takes_every_instance",
+        "title": "Tests 1-4 under a component called Best 3 of 4 Tests",
+        "course": "NAME1010A",
+        # The counter-case, and the one that makes N7 and N8 safe to ship. A
+        # component whose numbers describe a RULE is not a numbered instance:
+        # reading the "4" as an index would stop every test but the fourth
+        # reaching it, which is a scheme that silently never applies -- the
+        # `multi_option_eligibility` failure by another road. Two numbers is
+        # the signal, and a trailing one is not enough on its own, since
+        # "Best 3 of 4" ends in a number too.
+        #
+        # Two things this case is NOT claiming. A bare "Best 3 of 4" names no
+        # assessment at all, and no string rule connects it to a test -- that
+        # is what `selection_rules` and `source_group` are for, and it has
+        # never matched by name. And the figure below averages all FOUR,
+        # because which three count is the scheme's own rule and not the name
+        # matcher's business.
+        "analysis": scheme([{"name": "Best 3 of 4 Tests", "weight": 40,
+                             "category": "exam"}, _final(60)]),
+        "definitions": [
+            definition(1, "Test 1", category=0, weight=None, max_points=10.0),
+            definition(2, "Test 2", category=0, weight=None, max_points=10.0),
+            definition(3, "Test 3", category=0, weight=None, max_points=10.0),
+            definition(4, "Test 4", category=0, weight=None, max_points=10.0),
+            definition(9, "Final Exam", category=0, weight=None, max_points=100.0),
+        ],
+        "values": [value(1, 10.0, 10.0), value(2, 8.0, 10.0),
+                   value(3, 6.0, 10.0), value(4, 4.0, 10.0)],
+        # An unweighted average of the percentages, which is what separate
+        # instances get: (100 + 80 + 60 + 40) / 4.
+        "expect": {
+            "components": {"Best 3 of 4 Tests": {"percent": 70.0, "pending": False,
+                                                 "based_on": 4, "of": 4},
+                           "Final Exam": {"percent": None, "pending": True}},
+            "uncovered_items": [],
+        },
+    },
 ]
