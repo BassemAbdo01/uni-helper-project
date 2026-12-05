@@ -1595,6 +1595,15 @@ class AnalysisJob(db.Model):
     source_uid = db.Column(db.String(255), default="")
     source_title = db.Column(db.Text, default="")
     guessed = db.Column(db.Boolean, default=False)
+    # Whether anybody PRESSED Analyze grading. An analysis the student asked
+    # for may read Nexora's best candidate and say which document it read; an
+    # automatic one, fired by the workspace rendering, may not pick between
+    # two documents that both look like the outline -- it writes a grading
+    # policy, and a policy read off the wrong document is confidently wrong on
+    # the one screen that decides whether someone is passing. The flag rides on
+    # the row because the worker runs in its own thread and its own session,
+    # with no request left to ask.
+    auto = db.Column(db.Boolean, default=False)
     state = db.Column(db.String(20), default="running", index=True)
     http_status = db.Column(db.Integer, default=0)
     result_json = db.Column(db.Text, default="")
@@ -1693,6 +1702,7 @@ def ensure_schema_columns():
             # `no such column: seen` where Postgres would have taken down
             # every analysis instead.
             "seen": "BOOLEAN DEFAULT FALSE",
+            "auto": "BOOLEAN DEFAULT FALSE",
         },
         "grade_entry": {
             "notes": "VARCHAR(255) DEFAULT ''",
@@ -4280,6 +4290,11 @@ _OUTLINE_NOT_THE_DOC = re.compile(
     r"\bquiz\b|\bassignment\b|\bdropbox\b|\bmidterm\b|\brubric\b"
     r"|\bsubmission\b|\btemplate\b|\bworksheet\b|lab\s*\d", re.I)
 
+# Content types that are never the outline DOCUMENT, whatever they say. This
+# is the one place the LMS's own answer is better than anything read off a
+# title, because a notice is named after its news rather than after itself.
+_OUTLINE_NEVER_KINDS = ("announcement", "news")
+
 
 def _outline_body_might_grade(text):
     """The cheap half of the gradable test: could this text POSSIBLY carry a
@@ -4334,6 +4349,23 @@ def _outline_candidate_score(row, parse_body=True):
     title = str(getattr(row, "title", "") or "")
     kind = str(getattr(row, "content_type", "") or "").lower()
     body = str(getattr(row, "content_text", "") or "")
+    # An announcement is never the outline, however much of the scheme it
+    # restates. Found by probing this function: "Test 3 cancelled", whose body
+    # listed four weights adding to 100 and mentioned office hours and the
+    # integrity policy, scored 56 and came back CONFIDENT -- so the workspace
+    # would have read it unasked and written a grading policy out of a notice.
+    #
+    # Keyed on the LMS's own content type rather than on words in the title,
+    # because the title is exactly what cannot be relied on here: a notice is
+    # named after its news ("Test 4 is this week"), never after what it is.
+    #
+    # It is not a loss. An announcement that changes the scheme is what
+    # `/outline/amend` is for, and that route applies it ON TOP of the outline
+    # -- which is the correct reading, since a notice states what CHANGED and
+    # the outline states the rest. Treating one as the whole scheme silently
+    # drops every component it did not happen to mention.
+    if kind in _OUTLINE_NEVER_KINDS:
+        return 0.0, False, ""
     strong = bool(_OUTLINE_TITLE_STRONG.search(title))
     weak = bool(_OUTLINE_TITLE_WEAK.search(title))
     # An assessment's own page is never the outline. Checked after `strong`
@@ -13438,7 +13470,18 @@ def _outline_analysis_target(user_id, course, source_uid='', auto=False):
     # A document the STUDENT named is never second-guessed; they can see the
     # title and Nexora cannot. Only when they named none does the finder
     # choose, and then the answer says what it chose.
-    guessed = False
+    #
+    # **`auto` makes it a guess whatever uid came with it**, and that was
+    # found by driving the page rather than reading it. The course workspace's
+    # automatic analysis sends the uid of the leading candidate -- so every
+    # unasked analysis arrived looking like a document the student had picked,
+    # the confirmation never ran, and the whole "ask when unsure" branch was
+    # unreachable from the one path it exists for. `auto` is the caller saying
+    # nobody chose; a uid beside it is the PAGE's choice, made from this same
+    # ranking, and a page choosing is not a student choosing. Stated here for
+    # the reason the entered-marks check below is: a caller that gets this
+    # wrong must get the safe answer by default.
+    guessed = bool(auto and row is not None)
     if not row:
         row, _confident = _best_outline_row(user_id, course)
         guessed = row is not None
@@ -13480,7 +13523,85 @@ def _outline_analysis_target(user_id, course, source_uid='', auto=False):
     return row, guessed, None
 
 
-def _analyze_outline_row(user_id, course, row, guessed):
+_OUTLINE_CONFIRM_EXCERPT = 1200
+_OUTLINE_CONFIRM_MAX = 6
+
+
+def _model_confirms_the_outline(candidates, course):
+    """Ask a fast model which of these documents is the course outline.
+
+    Returns `(uid, why)` -- `uid` None when the model could not say, which
+    includes every way the call can fail. The deterministic finder's answer
+    stands in that case, so no Gemini key, a 429 and a model that shrugs all
+    behave exactly as this did before the confirmation existed.
+
+    **The model may only ever choose from the list the SERVER built.** It is
+    handed numbered candidates and answers with a number, so a hallucinated
+    title can never become the document a grading policy is written from --
+    the `_resolve_known_course` rule, and the `_build_course_brief` rule where
+    anything outside the list it was given is dropped.
+
+    It is NOT asked whether the scheme is right or what the weights are. It is
+    asked one question it is good at and the regexes are bad at: which of
+    these is the course outline. The reading itself is the pipeline's job, and
+    mixing the two would put the choice of document inside the call that is
+    already the most expensive thing Nexora does.
+    """
+    if not candidates:
+        return None, ""
+    # A SINGLE candidate is still asked about, and that is deliberate. The
+    # caller only reaches this when the deterministic finder was not confident
+    # -- so the one document on offer is a row whose title merely suggests the
+    # outline and whose body did not parse as a scheme. "It is the only thing
+    # here" is not evidence that it IS the outline, and an unasked analysis
+    # writes a grading policy. The question is the same one either way: is
+    # this the course outline.
+    shortlist = candidates[:_OUTLINE_CONFIRM_MAX]
+    lines = []
+    for i, cand in enumerate(shortlist, 1):
+        crow = cand["row"]
+        body = re.sub(r"\s+", " ", str(getattr(crow, "content_text", "") or "")).strip()
+        lines.append("[%d] TITLE: %s\nFILED AS: %s\nFIRST WORDS: %s" % (
+            i, str(getattr(crow, "title", "") or "")[:200],
+            str(getattr(crow, "content_type", "") or "") or "unknown",
+            body[:_OUTLINE_CONFIRM_EXCERPT] or "(nothing on file yet)"))
+    system = (
+        "You identify which document is a university course outline (also "
+        "called a syllabus, green sheet or course information sheet). The "
+        "course outline is the document that states the GRADING SCHEME for "
+        "the whole course and the rules for passing it.\n"
+        "It is NOT: a single assignment, lab or quiz; a rubric; a lecture; a "
+        "notice about one assessment; a policy page that merely quotes the "
+        "outline.\n"
+        'Answer only {"pick": <number or null>, "why": "<one short sentence>"}. '
+        "Use null when none of them is the course outline, or when two of them "
+        "are equally likely and you would be guessing. Saying you cannot tell "
+        "is a correct answer and is better than picking the wrong document.")
+    user = "Course %s.\n\n%s" % (course, "\n\n".join(lines))
+    try:
+        reply = _gemini_json(system, user, max_tokens=512, mode="fast")
+    except Exception as exc:  # no key, quota, overload, malformed reply
+        app.logger.info("outline confirmation unavailable: %s", exc)
+        return None, ""
+    if isinstance(reply, list):
+        # flash-lite occasionally wraps its object in a one-element list --
+        # the `_outline_amendment_edits` trap. Reading that as "no answer"
+        # is the one wrong answer that looks like the feature not working.
+        reply = reply[0] if reply and isinstance(reply[0], dict) else {}
+    if not isinstance(reply, dict):
+        return None, ""
+    raw = reply.get("pick")
+    try:
+        index = int(raw)
+    except (TypeError, ValueError):
+        return None, ""
+    if not 1 <= index <= len(shortlist):
+        return None, ""
+    why = str(reply.get("why") or "").strip()[:160]
+    return str(getattr(shortlist[index - 1]["row"], "source_uid", "") or ""), why
+
+
+def _analyze_outline_row(user_id, course, row, guessed, auto=False):
     """Read one outline into this course's grading policy.
 
     `(payload, status)` rather than a response, because there are two callers
@@ -13499,6 +13620,72 @@ def _analyze_outline_row(user_id, course, row, guessed):
     # file (the default when none is saved), and if the outline actually
     # contains a letter rule, say so in the response and let the page point at
     # Settings. A student whose outline is all percentages never hears of it.
+    # A document the STUDENT named is never second-guessed -- they can see the
+    # title and Nexora cannot -- so this only ever runs on a pick Nexora made.
+    # The regexes are good at "this title names an outline" and bad at telling
+    # two plausible documents apart, which is exactly the question a model
+    # answers well, so it is asked that and nothing else.
+    confirmed_by = ""
+    confirm_why = ""
+    candidates = _outline_candidates(user_id, course) if guessed else []
+    # A CLEAR WINNER is never put to a model. `confident` means the document's
+    # own title says what it is, or its contents parse as a grading scheme --
+    # a measurement, not a guess -- and asking anyway would spend quota on
+    # every workspace render to re-decide something already settled, on the
+    # one path the student did not ask for. Identity, not position: the row
+    # being read is not always `candidates[0]`, because `_best_outline_row`
+    # walks past candidates with no text yet. The `_pick_final_row` rule.
+    reading_uid = str(getattr(row, "source_uid", "") or "")
+    settled = any(c["confident"] and str(getattr(c["row"], "source_uid", "") or "") == reading_uid
+                  for c in candidates)
+    if guessed and not settled:
+        picked_uid, confirm_why = _model_confirms_the_outline(candidates, course)
+        if picked_uid and picked_uid != getattr(row, "source_uid", ""):
+            for cand in candidates:
+                if getattr(cand["row"], "source_uid", "") == picked_uid:
+                    row = cand["row"]
+                    confirmed_by = "model_changed"
+                    break
+        elif picked_uid:
+            confirmed_by = "model"
+        elif candidates:
+            # Nothing could vouch for the document. The deterministic pick
+            # still stands for an analysis the student PRESSED -- refusing
+            # outright would leave them with an outline on file and no scheme
+            # -- but the page has to SAY so, because a wrong reading confirmed
+            # by a student who was never told it was a guess is the failure
+            # this whole mechanism exists to avoid. `confirmed: False` is
+            # still the real guarantee; this is what makes it mean something
+            # to a reader.
+            confirmed_by = "unconfirmed"
+            if auto:
+                # Nobody asked for this. A pressed analysis may proceed on the
+                # best available guess, because the student is watching and
+                # the result names the document it read -- but an unasked one
+                # writes a grading policy, and a policy read off the wrong
+                # document is confidently wrong on the one screen that decides
+                # whether someone is passing. So it asks, which is the whole
+                # of "asks only when unsure", and it asks BEFORE the pipeline
+                # so no quota is spent producing something that may have to be
+                # thrown away.
+                shown = candidates[:_OUTLINE_CONFIRM_MAX]
+                return {
+                    "needs_pick": True,
+                    "source_title": row.title or "",
+                    "candidates": [{"source_uid": str(getattr(c["row"], "source_uid", "") or ""),
+                                    "title": str(getattr(c["row"], "title", "") or ""),
+                                    "why": c["why"]}
+                                   for c in shown],
+                    # Said differently for one document and for several,
+                    # because "pick the right one" is not an instruction
+                    # anybody can follow when there is only one on offer.
+                    "error": (("Nexora found more than one document that could be this "
+                               "course's outline and could not tell which. Pick the right "
+                               "one and it will read that.") if len(shown) > 1 else
+                              ("Nexora is not sure this is the course outline, so it has "
+                               "not read a grading scheme out of it. Press Analyze grading "
+                               "to read it anyway, or upload the real outline.")),
+                }, 409
     scale_profile = _get_user_grading_scale(user_id)
     # No prompt is built here on purpose. This route hands the outline to
     # _high_accuracy_outline_analysis, which assembles its own three stages and
@@ -13720,6 +13907,13 @@ def _analyze_outline_row(user_id, course, row, guessed):
             # Confirm has to be able to see that it was their outline and not
             # the lab manual.
             "source_title":profile.outline_title or "","source_guessed":guessed,
+            # How sure Nexora is that it read the right DOCUMENT, which is a
+            # different question from whether it read the scheme correctly.
+            # "" = the student named it, or there was only one candidate and
+            # nothing to decide; "model"/"model_changed" = a model confirmed
+            # it; "unconfirmed" = two plausible documents and nothing able to
+            # separate them, which the page must say out loud.
+            "source_confirmed":confirmed_by,"source_confirm_why":confirm_why,
             "scale_configured":bool(scale_profile.get("configured")),"scale_note":scale_note}, 200
 
 
@@ -13780,7 +13974,8 @@ def _run_analysis_job(job_id):
         job = AnalysisJob.query.get(job_id)
         if not job or job.state != 'running':
             return
-        user_id, course, content_id, guessed = job.user_id, job.course_full, job.content_id, bool(job.guessed)
+        user_id, course, content_id = job.user_id, job.course_full, job.content_id
+        guessed, auto = bool(job.guessed), bool(job.auto)
         try:
             row = CourseContent.query.get(content_id)
             if not row:
@@ -13791,7 +13986,7 @@ def _run_analysis_job(job_id):
                                             "this course. Upload the outline again and it "
                                             "will be read directly."}, 404
             else:
-                payload, status = _analyze_outline_row(user_id, course, row, guessed)
+                payload, status = _analyze_outline_row(user_id, course, row, guessed, auto=auto)
         except Exception as exc:
             # The session may be inside a failed transaction, and on Postgres
             # every later statement in it fails too -- including the one that
@@ -13911,12 +14106,13 @@ def analyze_course_outline(course_code):
     course = _normalize_course_code(course_code)
     user_id = current_user.id
     data = request.get_json(silent=True) or {}
+    auto = bool(data.get('auto'))
     row, guessed, refusal = _outline_analysis_target(
-        user_id, course, str(data.get('source_uid') or ''), bool(data.get('auto')))
+        user_id, course, str(data.get('source_uid') or ''), auto)
     if refusal:
         payload, status = refusal
         return jsonify(payload), status
-    payload, status = _analyze_outline_row(user_id, course, row, guessed)
+    payload, status = _analyze_outline_row(user_id, course, row, guessed, auto=auto)
     return jsonify(payload), status
 
 
@@ -13935,8 +14131,9 @@ def start_outline_analysis(course_code):
     course = _normalize_course_code(course_code)
     user_id = current_user.id
     data = request.get_json(silent=True) or {}
+    auto = bool(data.get('auto'))
     row, guessed, refusal = _outline_analysis_target(
-        user_id, course, str(data.get('source_uid') or ''), bool(data.get('auto')))
+        user_id, course, str(data.get('source_uid') or ''), auto)
     if refusal:
         payload, status = refusal
         return jsonify(payload), status
@@ -13968,7 +14165,7 @@ def start_outline_analysis(course_code):
     job = AnalysisJob(id=uuid4().hex, user_id=user_id, course_full=course, kind='outline',
                       content_id=row.id, source_uid=row.source_uid or '',
                       source_title=(row.title or '')[:500], guessed=bool(guessed),
-                      state='running', started_at=datetime.utcnow())
+                      auto=auto, state='running', started_at=datetime.utcnow())
     db.session.add(job)
     # Committed before the thread is started, or the worker's own session
     # cannot see the row it was handed.

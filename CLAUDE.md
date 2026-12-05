@@ -2230,7 +2230,10 @@ is the harmless direction.
 workspace analyses the top candidate without being asked, and that call writes a
 grading policy, so it may only fire on a document whose own title says what it is
 or whose contents prove it. Everything else is listed for the student to pick --
-the `_term_verdicts` split again.
+the `_term_verdicts` split again. **A model is now a third thing that can
+vouch, and the gate has moved from the page to the server** -- see "A model
+confirms the document, and asks when it cannot" below. The rule is unchanged;
+what can satisfy it is not.
 
 **Ranking is half the point.** The page analyses the FIRST candidate with text,
 and with no order that was whichever row the query happened to yield -- the
@@ -2268,6 +2271,100 @@ all, and the workspace analyses a detected outline on its own, so the two
 together destroyed entered marks. Measured on a throwaway database before the
 guard: one hand-entered Midterm 27/30, removed. `auto` is checked SERVER-side,
 because a flag a caller can forget is no protection.
+
+## A model confirms the document, and asks when it cannot
+
+`_model_confirms_the_outline`. The finder above is good at "this title names
+an outline" and bad at telling two plausible documents apart -- so that
+second question is asked of a fast model, and nothing else is. Not what the
+weights are, which is the pipeline's job: mixing the two would put the choice
+of document inside the call that is already the most expensive thing Nexora
+does.
+
+**The model may only ever choose from the list the SERVER built.** It is
+handed numbered candidates and answers with a NUMBER, so a hallucinated title
+has nothing to travel on -- the `_resolve_known_course` rule, and the
+`_build_course_brief` rule where anything outside the list it was given is
+dropped. An index outside the range is refused, a reply wrapped in a
+one-element list is unwrapped (the `_outline_amendment_edits` trap), and every
+way the call can fail returns "could not say", so a self-hosted install with
+no key behaves exactly as this did before.
+
+**A clear winner is never put to a model.** `confident` is a measurement --
+the document's own title says what it is, or its contents parse as a grading
+scheme -- and asking anyway would spend quota on every workspace render to
+re-decide something settled. Matched by IDENTITY, not position: the row being
+read is not always `candidates[0]`, because `_best_outline_row` walks past
+candidates with no text yet. The `_pick_final_row` rule.
+
+**A LONE candidate is still asked about.** This is only reached when the
+finder was not confident, so the one document on offer is a row whose title
+merely suggests the outline and whose body did not parse as a scheme. "It is
+the only thing here" is not evidence that it IS the outline, and an unasked
+analysis writes a grading policy.
+
+**An announcement is never a candidate at all** (`_OUTLINE_NEVER_KINDS`).
+Found by probing `_outline_candidate_score`: a notice titled "Test 3
+cancelled", whose body listed four weights adding to 100 and mentioned office
+hours and the integrity policy, scored **56 and came back CONFIDENT** -- so
+the workspace would have read it unasked and written a grading policy out of
+a notice. Keyed on the LMS's own content type rather than on words, because
+the title is exactly what cannot be relied on: a notice is named after its
+news, never after what it is. Nothing is lost -- an announcement that changes
+the scheme is what `/outline/amend` is for, and that route applies it ON TOP
+of the outline, which is the correct reading, since a notice states what
+CHANGED and the outline states the rest.
+
+**`confident` no longer gates the automatic read on the page; the server
+gates it.** CLAUDE.md's rule is unchanged -- an unasked analysis may only run
+on a document something can vouch for -- but there is now a third thing that
+can vouch. So a course whose outline is called "ELEC 2501 Outline.pdf" gets
+read instead of being skipped in silence, and where nothing can vouch the
+server answers `needs_pick` and the page ASKS. The `/api/sync/auto` split:
+the flag decides whether to ask, the endpoint decides whether to do.
+
+**`auto` makes it a guess whatever uid came with it**, and this was the whole
+feature until it was found by DRIVING the page. The workspace's automatic
+analysis sends the uid of the leading candidate -- so every unasked analysis
+arrived looking like a document the student had picked, `guessed` was False,
+the confirmation never ran, and the ask branch was unreachable from the one
+path it exists for. `auto` is the caller saying nobody chose; a uid beside it
+is the PAGE's choice, made from this same ranking, and **a page choosing is
+not a student choosing.** Stated on the server for the reason the
+entered-marks check is: a caller that gets it wrong must get the safe answer
+by default. A document the student really named is still never second-guessed.
+
+**The refusal comes BEFORE the pipeline**, so no quota is spent producing a
+scheme that may be thrown away, and nothing is saved for the student to be
+asked to confirm. It is said differently for one document and for several,
+because "pick the right one" is not an instruction anybody can follow when
+there is only one on offer.
+
+**The ask is the question and the answers, and nothing else.** The first cut
+rendered each candidate's title and reason as a card -- directly below the
+candidate list that already prints both. Three pairs of controls for two
+documents, which is the noise `_flatten_thin_groups` and the
+lecture-recordings heading exist to remove, arriving by a third road. What
+the list above cannot do is ANSWER: its buttons say "Analyze grading", which
+is a command, and this is a student saying which document it is.
+
+**`source_confirmed: "unconfirmed"` renders nowhere, on purpose.** Every
+button on the workspace carries a uid, so a pressed analysis is never a
+guess, and an unasked one has either been confirmed or has already asked --
+the state cannot reach a screen from any control Nexora draws. The field
+stays on the response and on the job row for a caller that asks without
+naming a document; a sentence for it would be UI that can never appear with a
+confident comment above it saying when it does.
+
+`AnalysisJob.auto` carries the flag to the worker, which runs in its own
+thread and its own session with no request left to ask -- and it has a line in
+`ensure_schema_columns`, verified the way CLAUDE.md prescribes: an OLD-shaped
+`analysis_job` built in a throwaway SQLite file at an ABSOLUTE path, `app`
+imported against it, the column confirmed added to the existing table and the
+row that was already there still present.
+
+Every rule above was confirmed load-bearing by disabling it and watching
+exactly its own tests go red in `tests/test_outline_finder.py`.
 
 ## Who teaches the course
 

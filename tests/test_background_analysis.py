@@ -284,7 +284,7 @@ def test_a_second_ask_joins_the_first(threaded):
     upload(client)
     release, calls = threading.Event(), []
 
-    def slow(user_id, course, row, guessed):
+    def slow(user_id, course, row, guessed, auto=False):
         calls.append(course)
         release.wait(10)
         return {"ok": True, "analysis": {"components": []}, "fallback": False}, 200

@@ -40,6 +40,14 @@
   
     .smart-box{background:linear-gradient(135deg,#262218,#262218);border:1px solid #8A6A2F;border-radius:16px;padding:16px;margin:14px 0}.smart-box h4{margin:0 0 8px}.scheme-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:12px}.scheme-card{background:#151310;border:1px solid #8A6A2F;border-radius:13px;padding:13px}.scheme-card strong{display:block}.scheme-card small{color:var(--muted)}.tool-picker{display:grid;grid-template-columns:1fr auto auto auto auto;gap:8px;align-items:center}.tool-picker select{background:#151310;border:1px solid #8A6A2F;color:#F7F4EF;border-radius:11px;padding:11px}.artifact{border:1px solid #37322B;border-radius:15px;padding:15px;background:#151310;margin-top:12px}.flashcard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.flashcard{min-height:130px;border:1px solid #8A6A2F;border-radius:14px;padding:15px;background:linear-gradient(145deg,#262218,#1E1B17);cursor:pointer}.flashcard .back{display:none;color:#F6DFB8;margin-top:10px}.flashcard.flipped .back{display:block}.flashcard.flipped .front{opacity:.55}.quiz-q{border:1px solid #8A6A2F;border-radius:13px;padding:14px;margin:10px 0}.outline-actions{display:flex;gap:8px;flex-wrap:wrap}    .outline-status{margin-top:12px}
     .outline-status.is-working{display:flex;align-items:center;gap:8px}
+    /* The ask: the sentence on its own line, then one button per document.
+       Wrapping rather than a grid, deliberately with no media query --
+       `.official-status` and `.outline-required` both rendered one word per
+       line in this codebase because they put a sentence in a `1fr` column
+       beside something else, and a media query cannot see that: the
+       CONTAINER is what is narrow while the VIEWPORT is wide. */
+    .outline-pick{display:flex;flex-wrap:wrap;gap:8px;margin-top:11px}
+    .outline-pick .action{max-width:100%;overflow-wrap:anywhere;text-align:left}
     .outline-status .spinner{width:14px;height:14px;border-radius:50%;border:2px solid #8A6A2F;border-top-color:#F6DFB8;animation:nexora-spin .7s linear infinite;flex:none}
     @keyframes nexora-spin{to{transform:rotate(360deg)}}
 .outcome-table{width:100%;border-collapse:collapse;margin-top:12px}.outcome-table td,.outcome-table th{padding:8px;border-bottom:1px solid #37322B;text-align:left}.grade-input{width:90px;background:#151310;border:1px solid #8A6A2F;color:white;border-radius:8px;padding:8px}
@@ -913,6 +921,41 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
       await new Promise(done=>setTimeout(done,ANALYSIS_POLL_MS));
     }
   }
+  /* The ask. A function declaration rather than a `const`, and placed above
+     its caller, because `applyAnalysisResult` is reached from the resume
+     block at the bottom of this file -- a `const` read from there is the
+     temporal dead zone that has already cost this page a swallowed exception
+     and a sentence that never appeared.
+
+     Built from DOM nodes with `textContent`, so a title scraped off
+     Brightspace cannot reach an `innerHTML`. */
+  function renderOutlinePick(d,status){
+    status.className='outline-status meta status-warn';
+    status.innerHTML='';
+    const msg=document.createElement('div');
+    msg.textContent=d.error||'Nexora is not sure which document is this course outline.';
+    status.appendChild(msg);
+    /* One button per document and NOTHING else. The candidates are already
+       listed a few lines above this, with their titles and the same reason
+       beside each -- repeating all of that here is the noise
+       `_flatten_thin_groups` and the lecture-recordings heading exist to
+       remove, arriving by a third road. What the list above cannot do is
+       answer the question: its buttons say "Analyze grading", which is a
+       command, and this one is a student saying which document it is. */
+    const list=document.createElement('div');
+    list.className='outline-pick';
+    (d.candidates||[]).forEach(c=>{
+      if(!c.source_uid)return;                    /* nothing to act on */
+      const btn=document.createElement('button');
+      btn.type='button';btn.className='action';
+      btn.textContent=c.title||'Untitled document';
+      /* Not `auto` -- the student has now said so, and that is exactly the
+         permission the refusal was waiting for. */
+      btn.onclick=()=>analyzeOutline(c.source_uid).catch(e=>showOutlineError(e,''));
+      list.appendChild(btn);
+    });
+    if(list.children.length)status.appendChild(list);
+  }
   function applyAnalysisResult(body,status){
     if(!body)throw new Error('Nexora lost track of that analysis. Press Analyze grading to run it again.');
     const d=body.result||{};
@@ -922,6 +965,12 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
        and the worst a lost one costs is the same note once more. */
     if(body.unseen&&body.job_id)fetch(analysisUrl('/seen'),{method:'POST',
       headers:{'Content-Type':'application/json'},body:JSON.stringify({job:body.job_id})}).catch(()=>{});
+    /* Nexora could not say which document is the outline, and nobody asked
+       for this analysis -- so it asks instead of picking. Checked BEFORE the
+       error branch below: this is not a failure, and rendering it as one
+       ("Automatic outline analysis could not finish…") would read as the
+       feature being broken when it is the feature working. */
+    if(d.needs_pick){renderOutlinePick(d,status);return null}
     if(body.state!=='done'||Number(body.status)>=400){
       const err=new Error(d.error||'Could not analyze outline');err.setupRequired=d.setup_required;throw err;
     }
@@ -929,6 +978,15 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
     /* Which document this came out of. Nexora picks it when the student named
        none, and a scheme read out of the wrong file looks exactly as
        authoritative as one read out of the right file. */
+    /* No sentence here about whether a MODEL confirmed it, deliberately.
+       Every button on this page carries a uid, so a pressed analysis is never
+       a guess, and an unasked one has either been confirmed or has already
+       asked -- `source_confirmed: "unconfirmed"` cannot reach this line from
+       any control Nexora renders. Writing the sentence anyway would be UI
+       that can never appear with a confident comment above it saying when it
+       does, which is the failure this file keeps paying for. The field is on
+       the response and on the job row for when something asks without naming
+       a document. */
     status.textContent=d.source_guessed&&d.source_title?`Read “${d.source_title}” as the course outline. Building your course-specific grade calculator…`:'Outline analyzed. Building your course-specific grade calculator…';
     setTimeout(()=>{location.href='?tab=grades#workspace-tabs'},d.source_guessed?1400:650);
     return d;
@@ -1038,7 +1096,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
     if(extra.length){rest.textContent=extra.join(' ');rest.hidden=false}
     box.hidden=false;
   })();
-  {% if not outline_profile %}{% for item in course_outlines %}{% if item.content_text and loop.first and outline_pick_meta.get(item.source_uid, {}).get('confident') %}
+  {% if not outline_profile %}{% for item in course_outlines %}{% if item.content_text and loop.first %}
   // A readable outline was auto-detected by Smart Sync. Analyze it once automatically
   // -- but only once a grading scale exists, otherwise this used to fire a doomed
   // request that raced with any manual analyze click and left the status stuck.
@@ -1052,6 +1110,17 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
      the automatic read for every account that had never been to Settings,
      which is every NEW account: the one visit where reading the outline on
      its own is worth most. */
+  /* It also required `confident` -- the deterministic finder being sure --
+     and that gate has moved to the SERVER, which is the only place that can
+     enforce it. CLAUDE.md's rule has not changed: an unasked analysis writes
+     a grading policy, so it may only ever run on a document something can
+     vouch for. What changed is that there is now a third thing that can
+     vouch -- a model, asked which of these is the outline -- so a course
+     whose outline is called "ELEC 2501 Outline.pdf" gets read instead of
+     being skipped in silence. When nothing can vouch for it the server
+     refuses with `needs_pick` and this page ASKS, which is the
+     `/api/sync/auto` split: the flag decides whether to ask, the endpoint
+     decides whether to do. */
   (()=>{const key=`nexora-outline-auto:${COURSE}:{{ item.source_uid|e }}`;if(sessionStorage.getItem(key))return;sessionStorage.setItem(key,'1');setTimeout(()=>analyzeOutline({{ item.source_uid|tojson }},true).catch(e=>{if(e.setupRequired!=='grading_scale')e.message='Automatic outline analysis could not finish: '+e.message;showOutlineError(e,' Upload the official outline above.')}),350)})();
   {% endif %}{% endfor %}{% endif %}
   const skipBanner=document.getElementById('skipGradingScaleBanner');
