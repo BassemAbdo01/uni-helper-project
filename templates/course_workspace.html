@@ -40,6 +40,13 @@
   
     .smart-box{background:linear-gradient(135deg,#262218,#262218);border:1px solid #8A6A2F;border-radius:16px;padding:16px;margin:14px 0}.smart-box h4{margin:0 0 8px}.scheme-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:12px}.scheme-card{background:#151310;border:1px solid #8A6A2F;border-radius:13px;padding:13px}.scheme-card strong{display:block}.scheme-card small{color:var(--muted)}.tool-picker{display:grid;grid-template-columns:1fr auto auto auto auto;gap:8px;align-items:center}.tool-picker select{background:#151310;border:1px solid #8A6A2F;color:#F7F4EF;border-radius:11px;padding:11px}.artifact{border:1px solid #37322B;border-radius:15px;padding:15px;background:#151310;margin-top:12px}.flashcard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.flashcard{min-height:130px;border:1px solid #8A6A2F;border-radius:14px;padding:15px;background:linear-gradient(145deg,#262218,#1E1B17);cursor:pointer}.flashcard .back{display:none;color:#F6DFB8;margin-top:10px}.flashcard.flipped .back{display:block}.flashcard.flipped .front{opacity:.55}.quiz-q{border:1px solid #8A6A2F;border-radius:13px;padding:14px;margin:10px 0}.outline-actions{display:flex;gap:8px;flex-wrap:wrap}    .outline-status{margin-top:12px}
     .outline-status.is-working{display:flex;align-items:center;gap:8px}
+    /* The intake, now the last section of the Grades tab rather than a tab of
+       its own. A rule above it, because without one the upload box reads as
+       part of the mark sheet directly above -- and the two do opposite things:
+       one records a mark, the other replaces the whole scheme. */
+    .outline-source{margin-top:26px;padding-top:20px;border-top:1px solid #37322B}
+    .outline-source>h4{margin:0 0 6px;font-size:16px}
+    .outline-source>h4+.meta{margin:0 0 4px}
     /* The ask: the sentence on its own line, then one button per document.
        Wrapping rather than a grid, deliberately with no media query --
        `.official-status` and `.outline-required` both rendered one word per
@@ -225,12 +232,24 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
     {# Overview was a digest of the other tabs and Resources now lives under
        Lectures. A bookmarked ?tab=overview must land somewhere real rather than
        on a page with every panel hidden. #}
+    {# "Course Outline" and "Grade Intelligence" were two tabs for one subject,
+       and a student had to know which half of their grades lived where: the
+       outline tab held a read-only copy of the pass mark and the components,
+       the grades tab held the same components with the mark boxes, and the
+       only way from "no outline yet" to "upload one" was a link between them.
+       Two screens showing one course's components is the disagreement this
+       codebase keeps paying for, one tab over. One tab, called what a student
+       came for. #}
     {% set workspace_tabs = [('lectures','Lectures'),('assignments','Assignments'),
                              ('quizzes','Quizzes'),('announcements','Announcements'),
-                             ('outline','Course Outline'),('grades','Grade Intelligence'),
-                             ('study','Study Tools')] %}
+                             ('grades','Grades'),('study','Study Tools')] %}
     {% set _keys = workspace_tabs|map(attribute=0)|list %}
-    {% set active_tab = request.args.get('tab') if request.args.get('tab') in _keys else 'lectures' %}
+    {# `?tab=outline` is in links, in bookmarks and in this page's own history.
+       A tab that has gone must land somewhere real rather than on a page with
+       every panel hidden -- the `?tab=overview` rule, which is why that line
+       exists at all. #}
+    {% set _asked = request.args.get('tab') %}
+    {% set active_tab = 'grades' if _asked == 'outline' else (_asked if _asked in _keys else 'lectures') %}
     <div class="tabs" id="workspace-tabs">
       {% for key, label in workspace_tabs %}
       <a class="tab{% if active_tab == key %} active{% endif %}" data-tab="{{ key }}" href="?tab={{ key }}#workspace-tabs">{{ label }}</a>
@@ -283,55 +302,16 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
         <article class="panel tab-panel" data-panel="quizzes" {% if active_tab != 'quizzes' %}hidden{% endif %}><h3>Quizzes</h3><div class="list">{% for item in quizzes %}<a class="item" {% set href = item.source_url|content_href %}{% if href %}href="{{ href }}" target="_blank" rel="noopener noreferrer"{% endif %}><div><strong>{{ item.title }}</strong><div class="meta">Imported from Brightspace</div></div><span class="type">quiz</span></a>{% else %}<div class="empty">No quizzes synced yet.</div>{% endfor %}</div></article>
         <article class="panel tab-panel" data-panel="announcements" {% if active_tab != 'announcements' %}hidden{% endif %}><h3>Announcements</h3><div class="list">{% for item in announcements %}<div class="item" style="align-items:flex-start"><div><strong>{{ item.title }}</strong><div class="meta" style="line-height:1.55;margin-top:8px">{{ item.content_text[:420] }}</div></div><span class="type">announcement</span></div>{% else %}<div class="empty">No announcements synced yet.</div>{% endfor %}</div></article>
 
-        <article class="panel tab-panel" data-panel="outline" {% if active_tab != 'outline' %}hidden{% endif %}><h3>Course Outline Intelligence</h3>
-          {% if course_outlines %}
-          <div class="smart-box"><h4>Course outline detected</h4><p class="meta">Nexora found {{ course_outlines|length }} possible outline file{% if course_outlines|length != 1 %}s{% endif %}, best match first, with what each one was matched on. It reads the top one and names the file it read. If that is the wrong file, analyze the right one here or upload the official outline below.</p></div>
-          {% else %}
-          <div class="outline-required"><div class="outline-required-icon">!</div><div><strong>Nexora could not detect a course outline</strong><p>Upload the official PDF, DOCX, or PPTX below. Nexora will read it, identify every weighted component and pass rule, then build Grade Intelligence automatically.</p></div></div>
-          {% endif %}
-          {% if not grading_scale_configured %}
-          {# It said "Set up your grading scale FIRST ... before it can analyze
-             a course outline", which stopped being true when the 428 was
-             removed: Nexora reads the outline either way. A page claiming a
-             prerequisite the app does not have is the same false claim as any
-             other, and this one sat on the first screen of every new account
-             over a button that already worked. What the scale really decides
-             is whether a LETTER requirement can be turned into a percentage,
-             and the analysis says so itself through `scale_note` when the
-             outline actually has one. #}
-          <div class="outline-required" id="gradingScaleRequiredBanner"><div class="outline-required-icon">!</div><div><strong>Add your university's grading scale</strong><p>Nexora reads your outline without it. The scale is what turns a letter requirement like “C- or better” into a percentage, so a rule written in letters can be checked exactly rather than left unanswered.</p></div><div class="outline-required-actions"><a class="action" href="/settings">Go to Grading Scale →</a><button type="button" class="link-button" id="skipGradingScaleBanner">Skip for now</button></div></div>
-          {% endif %}
-          <div class="smart-box"><h4>Accuracy and confirmation</h4><p class="meta">Nexora is designed to be highly accurate, but AI interpretation may not be 100% accurate. Upload every grading, pass-rule, alternate-scheme, bonus, replacement-policy, and attendance page, then confirm the detected logic before relying on it.</p>{% if grading_scale_configured %}<p class="meta">Grading scale confirmed ✓ · <a href="/settings" style="color:var(--purple)">Edit Grading Scale →</a></p>{% endif %}</div><form class="upload-box" id="outlineUploadForm"><strong>Build the grading scheme from multiple pages</strong><div class="meta">Add the mark-distribution screenshot, then add separate pass-rule or alternate-scheme screenshots. Files stay in the queue until you click <b>Analyze all uploads</b>. Nexora analyzes the complete set together and replaces the previous calculator only after analysis succeeds. Up to 8 files.</div><div class="upload-row" style="margin-top:12px"><label class="action file-add-button" for="outlineFile">＋ Add screenshots/pages</label><input id="outlineFile" type="file" accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.html,image/png,image/jpeg,image/webp" multiple hidden><button class="action" type="submit">Analyze all uploads</button></div><div id="outlineFileQueue" class="outline-file-queue"><span class="meta">No files added yet.</span></div><!-- Or paste it. The /outline/upload route has always accepted JSON {text}
-            and took the same road as a file; only this page never offered it, so a
-            student whose outline is a web page with nothing to download had to
-            screenshot it. --><div class="outline-paste"><label for="outlinePaste">Or paste the outline text</label><textarea id="outlinePaste" rows="5" placeholder="Paste the grading scheme, or the whole course outline…"></textarea><span class="meta">Analyzed together with anything in the queue above.</span></div><div id="outlineUploadStatus" class="meta"></div></form>
-          {% for item in course_outlines %}
-          <div class="item"><div><strong>{{ item.title }}</strong><div class="meta">{{ item.module_name or 'Brightspace course outline' }}{% if item.content_text %} · Ready{% else %} · Needs fetching or upload{% endif %}{% set _why = outline_pick_meta.get(item.source_uid, {}).get('why') %}{% if _why %} · {{ _why }}{% endif %}</div></div><div class="outline-actions"><button class="action open-outline" type="button" data-uid="{{ item.source_uid }}">Open outline</button><button class="action analyze-outline" type="button" data-uid="{{ item.source_uid }}">Analyze grading</button></div></div>
-          <div class="outline-body" id="outlineBody-{{ item.source_uid|replace(':','-')|replace('/','-') }}" hidden>{{ item.content_text }}</div>
-          {% else %}<div class="empty" id="noOutlineDetectedEmpty">No outline was detected. Upload it above and Nexora will build the grade calculator from it.</div>{% endfor %}
-          <div id="outlineStatus" class="outline-status meta"></div>
-          {% set _who = outline_analysis.get('instructor') %}{% set _mail = outline_analysis.get('instructor_email') %}{% set _hours = outline_analysis.get('office_hours') %}{% set _where = outline_analysis.get('office_location') %}
-          {% if _who or _mail or _hours or _where %}
-          <div class="smart-box contact-box">
-            <h4>Who teaches this course</h4>
-            <div class="contact-rows">
-              {% if _who %}<div><span class="meta">Instructor</span><strong>{{ _who }}</strong></div>{% endif %}
-              {% if _mail %}<div><span class="meta">Email</span><strong><a href="mailto:{{ _mail }}">{{ _mail }}</a></strong></div>{% endif %}
-              {% if _hours %}<div><span class="meta">Office hours</span><strong>{{ _hours }}</strong></div>{% endif %}
-              {% if _where %}<div><span class="meta">Office</span><strong>{{ _where }}</strong></div>{% endif %}
-            </div>
-            <p class="meta">Read from this course's outline. Nexora only shows a detail the outline itself states.</p>
-          </div>
-          {% endif %}
-          {% if outline_profile %}<div class="smart-box"><h4>Detected grading rules</h4><div>Pass mark: <strong>{{ outline_profile.pass_mark }}%</strong>{% if outline_profile.final_minimum is not none %} · Final exam minimum: <strong>{{ outline_profile.final_minimum }}%</strong>{% endif %}</div>{% if outline_profile.analysis_notes %}<p class="meta">{{ outline_profile.analysis_notes }}</p>{% endif %}<div class="scheme-grid">{% for c in outline_analysis.get('components',[]) %}<div class="scheme-card"><strong>{{ c.name }} · {{ c.weight }}%</strong><small>{{ c.notes or c.category }}</small></div>{% endfor %}</div></div>{% endif %}
-        </article>
         <article class="panel tab-panel grade-intelligence-v3" data-panel="grades" {% if active_tab != 'grades' %}hidden{% endif %}>
           <div class="grade-head">
             <div><div class="eyebrow">OUTLINE-DRIVEN</div><h3>Grade Intelligence</h3><p class="meta">Built from the official course outline. Enter marks exactly as you received them, such as <strong>15 out of 20</strong> or <strong>75 out of 100</strong>. Nexora also converts the final numeric result using your saved university grading scale.</p><a class="meta" href="/settings" style="color:var(--purple)">Edit university grading scale →</a></div>
             {% if outline_profile %}<div class="grade-health"><span>Pass mark</span><strong>{{ outline_profile.pass_mark }}%</strong></div>{% endif %}
           </div>
           {% if not outline_profile %}
-          <div class="outline-required"><div class="outline-required-icon">!</div><div><strong>Course outline required</strong><p>Analyze the detected outline or upload the official PDF. Nexora will create the exact components, grading options, and pass rules.</p></div><div class="outline-required-actions"><a class="action" href="?tab=outline#workspace-tabs">Open Course Outline</a></div></div>
+          {# The button used to say "Open Course Outline" and send the student
+             to the other tab. There is no other tab: the outline and the
+             upload box are further down this one, so it scrolls to them. #}
+          <div class="outline-required"><div class="outline-required-icon">!</div><div><strong>Course outline required</strong><p>Nexora builds the exact components, grading options and pass rules from the official outline. Analyze the one it detected, or upload the PDF.</p></div><div class="outline-required-actions"><a class="action" href="#outlineSource">Add the course outline ↓</a></div></div>
           <!-- A student whose whole gradebook has synced was told Nexora had
                nothing for this course, because the only screen that rendered
                `_synced_grade_panel` was the grade calculator. The marks are on
@@ -561,6 +541,62 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
             <div id="requiredFinalResult" class="grade-result">Enter all completed non-final marks first, then calculate.</div>
           </section>
           {% endif %}
+          <!-- Where the scheme came from, and how to change it. It was a
+               tab of its own, which meant a student with no outline met a
+               Grades tab whose only content was a link to another tab. It
+               sits at the END because once an outline is on file the marks
+               are what the student came for -- and with no outline the
+               panel above it is three lines, so this is still the first
+               thing on screen. The grade calculator's `applyStage()` rule:
+               show what is actionable. -->
+          <section class="outline-source" id="outlineSource">
+            <h4>The outline this is built from</h4>
+          {# One heading, one sentence. This was a `smart-box` headed "Course
+             outline detected" directly under the section heading, and the
+             no-candidates case was a second alarm box -- on an account with
+             neither an outline nor a profile that put TWO "something is
+             missing" panels on one screen, which reads as two broken things
+             rather than one thing to do. #}
+          {% if course_outlines %}
+          <p class="meta">Nexora found {{ course_outlines|length }} possible outline file{% if course_outlines|length != 1 %}s{% endif %}, best match first, with what each one was matched on. It reads the one it is sure about and names the file it read. If that is the wrong file, analyze the right one here or upload the official outline below.</p>
+          {% else %}
+          <p class="meta">Nothing in this course's material looks like the outline. Upload the official PDF, DOCX or PPTX below, or paste the text, and Nexora will read every weighted component and pass rule out of it.</p>
+          {% endif %}
+          {% if not grading_scale_configured %}
+          {# It said "Set up your grading scale FIRST ... before it can analyze
+             a course outline", which stopped being true when the 428 was
+             removed: Nexora reads the outline either way. A page claiming a
+             prerequisite the app does not have is the same false claim as any
+             other, and this one sat on the first screen of every new account
+             over a button that already worked. What the scale really decides
+             is whether a LETTER requirement can be turned into a percentage,
+             and the analysis says so itself through `scale_note` when the
+             outline actually has one. #}
+          <div class="outline-required" id="gradingScaleRequiredBanner"><div class="outline-required-icon">!</div><div><strong>Add your university's grading scale</strong><p>Nexora reads your outline without it. The scale is what turns a letter requirement like “C- or better” into a percentage, so a rule written in letters can be checked exactly rather than left unanswered.</p></div><div class="outline-required-actions"><a class="action" href="/settings">Go to Grading Scale →</a><button type="button" class="link-button" id="skipGradingScaleBanner">Skip for now</button></div></div>
+          {% endif %}
+          <div class="smart-box"><h4>Accuracy and confirmation</h4><p class="meta">Nexora is designed to be highly accurate, but AI interpretation may not be 100% accurate. Upload every grading, pass-rule, alternate-scheme, bonus, replacement-policy, and attendance page, then confirm the detected logic before relying on it.</p>{% if grading_scale_configured %}<p class="meta">Grading scale confirmed ✓ · <a href="/settings" style="color:var(--purple)">Edit Grading Scale →</a></p>{% endif %}</div><form class="upload-box" id="outlineUploadForm"><strong>Build the grading scheme from multiple pages</strong><div class="meta">Add the mark-distribution screenshot, then add separate pass-rule or alternate-scheme screenshots. Files stay in the queue until you click <b>Analyze all uploads</b>. Nexora analyzes the complete set together and replaces the previous calculator only after analysis succeeds. Up to 8 files.</div><div class="upload-row" style="margin-top:12px"><label class="action file-add-button" for="outlineFile">＋ Add screenshots/pages</label><input id="outlineFile" type="file" accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.html,image/png,image/jpeg,image/webp" multiple hidden><button class="action" type="submit">Analyze all uploads</button></div><div id="outlineFileQueue" class="outline-file-queue"><span class="meta">No files added yet.</span></div><!-- Or paste it. The /outline/upload route has always accepted JSON {text}
+            and took the same road as a file; only this page never offered it, so a
+            student whose outline is a web page with nothing to download had to
+            screenshot it. --><div class="outline-paste"><label for="outlinePaste">Or paste the outline text</label><textarea id="outlinePaste" rows="5" placeholder="Paste the grading scheme, or the whole course outline…"></textarea><span class="meta">Analyzed together with anything in the queue above.</span></div><div id="outlineUploadStatus" class="meta"></div></form>
+          {% for item in course_outlines %}
+          <div class="item"><div><strong>{{ item.title }}</strong><div class="meta">{{ item.module_name or 'Brightspace course outline' }}{% if item.content_text %} · Ready{% else %} · Needs fetching or upload{% endif %}{% set _why = outline_pick_meta.get(item.source_uid, {}).get('why') %}{% if _why %} · {{ _why }}{% endif %}</div></div><div class="outline-actions"><button class="action open-outline" type="button" data-uid="{{ item.source_uid }}">Open outline</button><button class="action analyze-outline" type="button" data-uid="{{ item.source_uid }}">Analyze grading</button></div></div>
+          <div class="outline-body" id="outlineBody-{{ item.source_uid|replace(':','-')|replace('/','-') }}" hidden>{{ item.content_text }}</div>
+          {% else %}<div class="empty" id="noOutlineDetectedEmpty">No outline was detected. Upload it above and Nexora will build the grade calculator from it.</div>{% endfor %}
+          <div id="outlineStatus" class="outline-status meta"></div>
+          {% set _who = outline_analysis.get('instructor') %}{% set _mail = outline_analysis.get('instructor_email') %}{% set _hours = outline_analysis.get('office_hours') %}{% set _where = outline_analysis.get('office_location') %}
+          {% if _who or _mail or _hours or _where %}
+          <div class="smart-box contact-box">
+            <h4>Who teaches this course</h4>
+            <div class="contact-rows">
+              {% if _who %}<div><span class="meta">Instructor</span><strong>{{ _who }}</strong></div>{% endif %}
+              {% if _mail %}<div><span class="meta">Email</span><strong><a href="mailto:{{ _mail }}">{{ _mail }}</a></strong></div>{% endif %}
+              {% if _hours %}<div><span class="meta">Office hours</span><strong>{{ _hours }}</strong></div>{% endif %}
+              {% if _where %}<div><span class="meta">Office</span><strong>{{ _where }}</strong></div>{% endif %}
+            </div>
+            <p class="meta">Read from this course's outline. Nexora only shows a detail the outline itself states.</p>
+          </div>
+          {% endif %}
+          </section>
         </article>
         <article class="panel tab-panel" data-panel="study" {% if active_tab != 'study' %}hidden{% endif %}><h3>AI Study Tools</h3><p class="meta">Turn any synced lecture into grounded flashcards, quizzes, summaries or a complete study guide. The source is fetched from Brightspace only when needed.</p>
           <form class="upload-box" id="materialUploadForm"><strong>Upload a lecture manually</strong><div class="meta">Use this only when Brightspace blocks a file. The extracted text is cached, not the original file.</div><div class="upload-row" style="margin-top:12px"><input id="materialFile" aria-label="Lecture or course file to upload" type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.html,.py,.java,.c,.cpp,.js" required><button class="action" type="submit">Upload lecture</button></div><div id="materialUploadStatus" class="meta"></div></form><div class="tool-picker"><select id="studySource"><option value="">Choose a lecture or resource</option>{% for item in lectures + resources %}<option value="{{ item.source_uid }}">{{ item.title }}</option>{% endfor %}</select><button class="action make-tool" data-type="flashcards">Flashcards</button><button class="action make-tool" data-type="quiz">Quiz</button><button class="action make-tool" data-type="study_guide">Study guide</button><button class="action make-tool" data-type="summary">Summary</button></div>

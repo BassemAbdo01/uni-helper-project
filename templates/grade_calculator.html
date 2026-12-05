@@ -1,6 +1,6 @@
 {% extends "app_base.html" %}
 {% set nav_active = 'grade_calculator' %}
-{% block title %}Grade calculator — Nexora{% endblock %}
+{% block title %}Grades — Nexora{% endblock %}
 
 {% block head %}
 <!-- What the official panel says when there is no official grade yet. One
@@ -279,22 +279,85 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 .saved{font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;
   color:#7FB08A;opacity:0;transition:opacity .2s var(--ease)}
 .saved.on{opacity:1}
+/* The overview. `auto-fill` rather than a fixed count, so a term of three
+   courses does not leave two ghost columns and a term of seven does not
+   squeeze -- the figure is the thing on these cards and it has to have room
+   to be the biggest thing on them. */
+/* `flex:none` and a width, because a <select> in a flex row takes everything
+   that is going and squeezed "Fall 2026" beside it onto two lines. The header
+   is `justify-content:space-between`, so the switcher only needs its own
+   width. */
+.termpick{flex:none;width:auto;max-width:14em;font:inherit;font-size:13px;color:var(--fg-2);
+  background:var(--surface-2);border:1px solid var(--line-2);border-radius:8px;padding:6px 9px}
+#overview > header > div{min-width:0}
+.overview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.ovcard{display:grid;gap:7px;align-content:start;padding:14px 15px;border-radius:10px;
+  border:1px solid var(--line-2);background:var(--surface-2);text-decoration:none;
+  color:inherit;transition:border-color .15s var(--ease)}
+.ovcard:hover{border-color:var(--amber)}
+.ovhead{display:grid;gap:2px;min-width:0}
+.ovhead strong{font-size:14px;letter-spacing:.01em}
+.ovname{font-size:12px;color:var(--fg-3);line-height:1.4;overflow:hidden;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ovfigure{font-family:var(--serif);font-size:1.6rem;line-height:1.1}
+.ovfigure small{font-family:var(--sans);font-size:11px;color:var(--fg-3);margin-left:4px}
+/* An empty state is a sentence, never a figure. Sized DOWN from the real one
+   on purpose: a course with nothing to report must not read at a glance like
+   a course with a grade. */
+.ovempty{font-size:14px;color:var(--fg-2)}
+.ovsub{font-size:12px;color:var(--fg-3);line-height:1.45}
+.ovchip{justify-self:start;font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;
+  text-transform:uppercase;padding:3px 8px;border-radius:999px;
+  border:1px solid var(--line-2);color:var(--fg-3)}
+.ovchip.pass{border-color:rgba(127,176,138,.5);color:#7FB08A}
+.ovchip.fail{border-color:rgba(201,112,92,.5);color:#C9705C}
 </style>
 {% endblock %}
 
 {% block body %}
 <div class="top">
   <div>
-    <p class="eyebrow">Course outline intelligence</p>
-    <h1>Turn an outline into an <em>exact</em> grade plan.</h1>
+    <p class="eyebrow">Grades</p>
+    <h1>Where every course <em>stands</em>.</h1>
     <p class="lede">
-      Pick one of your courses and Nexora shows its official weighting, its pass
-      rules and every mark you have entered &mdash; saved as you type. Or leave it
-      on <strong>Any outline</strong> to work one out for a course Nexora does not
-      know, without saving anything.
+      Your term at a glance, then the full breakdown for any course &mdash; its
+      official weighting, its pass rules and every mark you have entered, saved
+      as you type. Or pick <strong>Any outline</strong> to work one out for a
+      course Nexora does not know, without saving anything.
     </p>
   </div>
 </div>
+
+{# The overview. This page used to open on a course picker and nothing else,
+   so answering "where does my term stand" meant choosing a course, reading
+   it, choosing the next and remembering the last.
+
+   Every figure on it comes from `window.NexoraStanding`, which is the same
+   module the panel below and the course workspace use. A third screen
+   deciding for itself what "84.67% so far" means is exactly the bug that
+   module exists to remove, with one more place to look. #}
+{% if overview or course_terms|length > 1 %}
+<section class="card" id="overview">
+  <header>
+    <div><span class="k">Your term</span><h2>{{ overview_term or 'Your courses' }}</h2></div>
+    {% if course_terms|length > 1 %}
+    {# A switcher rather than every course at once: the overview asks the
+       grade engine per course, and a term is five or six while a degree is
+       thirty. The current term leads, because a student opening Grades means
+       now. #}
+    <select id="termPick" class="termpick" aria-label="Which term">
+      {% for label in course_terms %}
+      <option value="{{ label }}"{% if label == overview_term %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+  </header>
+  <div class="body pad">
+    <div class="overview-grid" id="overviewGrid"></div>
+    <p class="note" id="overviewEmpty" hidden>No courses in this term yet.</p>
+  </div>
+</section>
+{% endif %}
 
 <section class="card" id="picker">
   <header>
@@ -562,6 +625,94 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
      two screens end up disagreeing about whether someone passed. */
   const COURSES = {{ courses|tojson }};
   let course = {{ (requested_course or '')|tojson }};
+
+  /* ---------------- the overview ----------------
+     One card per course in the chosen term. Every figure comes from
+     `window.NexoraStanding`, the same module the panel below this one and the
+     course workspace use -- a third screen working out for itself what
+     "84.67% so far" means is the bug that module exists to remove, with one
+     more place to look.
+
+     Each state says what it knows and never fills a gap with a number. A
+     course nobody has marked reads "No marks yet", not 0.00%: that is the
+     `current_on_completed` trap the module documents, arriving one level up. */
+  const OVERVIEW = {{ (overview or [])|tojson }};
+  const OVERVIEW_NOTE = {
+    no_outline:   ['Outline not read yet', 'Add it and Nexora builds the scheme.'],
+    unconfirmed:  ['Scheme waiting for you', 'Check the weights, then confirm.'],
+    no_marks:     ['No marks yet',          'Enter one and this fills in.'],
+    unavailable:  ['Nothing to report yet', 'Open the course to see why.'],
+  };
+
+  function overviewCard(item) {
+    const card = document.createElement('a');
+    card.className = 'ovcard';
+    card.href = `?course=${encodeURIComponent(item.code)}`;
+    const head = document.createElement('div');
+    head.className = 'ovhead';
+    const code = document.createElement('strong');
+    code.textContent = item.code;
+    head.appendChild(code);
+    if (item.name && item.name !== item.code) {
+      const name = document.createElement('span');
+      name.className = 'ovname';
+      /* A course name can come out of an LMS or out of a model reading an
+         outline, so it is set as TEXT. The rule this file already follows. */
+      name.textContent = item.name;
+      head.appendChild(name);
+    }
+    card.appendChild(head);
+
+    const d = item.result;
+    if (item.state !== 'ok' || !d) {
+      const [title, sub] = OVERVIEW_NOTE[item.state] || OVERVIEW_NOTE.unavailable;
+      const t = document.createElement('div');
+      t.className = 'ovempty';
+      t.textContent = title;
+      const s = document.createElement('div');
+      s.className = 'ovsub';
+      s.textContent = sub;
+      card.append(t, s);
+      return card;
+    }
+
+    const note = window.NexoraStanding.standingNote(d);
+    const figure = document.createElement('div');
+    figure.className = 'ovfigure';
+    /* `headlineHtml` is the one place allowed to emit markup here: it escapes
+       the letter itself and the only tag it writes is the <small> on "so
+       far", which is what keeps the running standing from reading like a
+       transcript. */
+    figure.innerHTML = window.NexoraStanding.headlineHtml(d, note);
+    const status = d.official_status || 'INCOMPLETE';
+    const chip = document.createElement('span');
+    chip.className = `ovchip ${status.toLowerCase()}`;
+    chip.textContent = status;
+    /* FAIL is a real answer and the card has to be able to say it -- the
+       dashboard card's rule. The rule's own sentence is the title, because a
+       card that can only print numbers would have to round a failure to one. */
+    if (status === 'FAIL' && item.failed_rule) chip.title = item.failed_rule;
+    card.append(figure, chip);
+    return card;
+  }
+
+  function paintOverview() {
+    const grid = $('overviewGrid');
+    if (!grid) return;
+    grid.textContent = '';
+    OVERVIEW.forEach(item => grid.appendChild(overviewCard(item)));
+    const empty = $('overviewEmpty');
+    if (empty) empty.hidden = OVERVIEW.length > 0;
+  }
+  paintOverview();
+
+  /* The term is in the URL, not in page state: a term a student switched to
+     has to survive the back button and a shared link, and the overview is
+     computed on the server. */
+  const termPick = $('termPick');
+  if (termPick) termPick.onchange = () => {
+    location.href = `?term=${encodeURIComponent(termPick.value)}`;
+  };
 
   const esc = value => String(value ?? '');
 

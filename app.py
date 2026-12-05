@@ -975,6 +975,85 @@ def _dashboard_course_grades(user_id, codes):
     return out
 
 
+# The fields `static/nexora-standing.js` reads, and nothing else. A PROJECTION
+# of `_compute_official_result`, never a second opinion: the overview says what
+# that module says, for the reason the module exists at all -- the workspace
+# and the calculator once printed "84.67% so far" and "—" for the same student
+# in the same minute. A third screen deciding for itself would be that bug with
+# one more place to look.
+_STANDING_FIELDS = ("official_grade", "letter_grade", "official_status", "mode",
+                    "completed_weight", "current_on_completed", "remaining_weight")
+
+
+def _grades_overview(user_id, courses):
+    """One line per course for the Grades overview: where each one stands.
+
+    **Term-scoped by the caller, and that is what makes it affordable.**
+    `_compute_official_result` is two queries a course and the dashboard card
+    goes to great lengths to avoid calling it per card, because
+    `DASHBOARD_COURSE_LIMIT` is 400. A term is five or six courses, so here it
+    can simply be asked -- which is why the overview opens on the current term
+    rather than on everything a student has ever taken.
+
+    `state` is tri-state in the `_evaluate_pass_rules` sense: a course with
+    nothing to say says so, and never says it with a number.
+    """
+    profiles = {}
+    for row in CourseOutlineProfile.query.filter_by(user_id=user_id).all():
+        try:
+            profiles[row.course_full] = json.loads(row.grading_json or "{}")
+        except (ValueError, TypeError):
+            profiles[row.course_full] = {}
+    marked = {row[0] for row in db.session.query(GradeEntry.course_full)
+              .filter(GradeEntry.user_id == user_id,
+                      GradeEntry.score.isnot(None)).distinct().all()}
+
+    out = []
+    for course in courses:
+        code = course["code"]
+        card = dict(course, state="no_outline", result=None, failed_rule="")
+        analysis = profiles.get(code)
+        if analysis is None:
+            out.append(card)
+            continue
+        if analysis.get("confirmed") is False:
+            # A reading nobody checked. `_compute_official_result` refuses it
+            # with a 409 anyway, and the honest answer is the one action that
+            # unlocks the rest rather than a figure with a caveat on it.
+            card["state"] = "unconfirmed"
+            out.append(card)
+            continue
+        if code not in marked:
+            card["state"] = "no_marks"
+            out.append(card)
+            continue
+        try:
+            result, error = _compute_official_result(user_id, code)
+        except Exception:
+            # A row in an overview is not worth taking the page down for. An
+            # outline shape this has never met must not cost a student every
+            # other course on the screen.
+            app.logger.exception("grades overview failed for %s", code)
+            result, error = None, "failed"
+        if error or not result:
+            card["state"] = "unavailable"
+            out.append(card)
+            continue
+        card["state"] = "ok"
+        card["result"] = {k: result.get(k) for k in _STANDING_FIELDS}
+        # The two shapes the module needs beyond the flat fields.
+        card["result"]["best_option"] = {
+            "option_name": (result.get("best_option") or {}).get("option_name") or ""}
+        card["result"]["options"] = [
+            {"option_name": o.get("option_name") or "", "eligible": bool(o.get("eligible")),
+             "standing": o.get("standing"), "counted_weight": o.get("counted_weight")}
+            for o in (result.get("options") or [])]
+        card["failed_rule"] = next((r.get("message") for r in (result.get("pass_rules") or [])
+                                    if r.get("passed") is False), "")
+        out.append(card)
+    return out
+
+
 def _newest_offering_per_code(rows):
     """{course_code: the offering that should represent it}.
 
@@ -18173,10 +18252,39 @@ def grade_calculator():
     if requested and not any(c["code"] == requested for c in courses):
         requested = ""
 
+    # The OVERVIEW. This page was a course picker with nothing above it, so a
+    # student wanting to know where their term stood had to choose a course,
+    # read it, choose the next and remember the last -- five navigations to
+    # answer one question, on the page the rail calls Grades.
+    #
+    # Scoped to ONE term, and that is the design rather than a default: the
+    # overview asks `_compute_official_result` per course, which the dashboard
+    # card goes to great lengths to avoid because it can face 400 of them. A
+    # term is five or six. The switcher is how the rest stays reachable, and
+    # the current term leads because a student looking at Grades means now.
+    overview_term = str(request.args.get("term") or "").strip()
+    if overview_term not in course_terms and requested:
+        # Drilling into a course from an older term must not flip the overview
+        # back to this one underneath it: the card the student just clicked
+        # would vanish from the grid they clicked it in. An explicit `?term=`
+        # still wins, because that is the student saying which term.
+        overview_term = next((c["term_label"] for c in courses
+                              if c["code"] == requested), "")
+    if overview_term not in course_terms:
+        overview_term = course_terms[0] if course_terms else ""
+    overview = _grades_overview(
+        user_id, [c for c in courses if c["term_label"] == overview_term])
+    # Newest first within the term, by code, so the order is the student's own
+    # list rather than whichever row the query happened to yield -- the
+    # `_newest_offering_per_code` lesson one screen over.
+    overview.sort(key=lambda c: c["code"])
+
     # The calculator converts a running total into a letter, so it needs the
     # student's own scale rather than a hardcoded one.
     return render_template("grade_calculator.html",
                            grading_scale=_get_user_grading_scale(user_id),
+                           overview=overview, overview_term=overview_term,
+                           course_terms=course_terms,
                            courses=courses, course_groups=course_groups,
                            requested_course=requested)
 

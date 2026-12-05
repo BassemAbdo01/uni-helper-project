@@ -165,11 +165,42 @@ def test_a_bookmarked_overview_tab_lands_somewhere_real(client):
     shown = re.search(r'data-panel="lectures"([^>]*)>', body)
     assert shown and "hidden" not in shown.group(1)
     # ...and every other panel is hidden, so the page is never blank
-    for panel in ("assignments", "quizzes", "announcements", "outline", "grades", "study"):
+    for panel in ("assignments", "quizzes", "announcements", "grades", "study"):
         m = re.search(r'data-panel="%s"([^>]*)>' % panel, body)
         assert m and "hidden" in m.group(1), panel
     # ...and Lectures is the tab marked active
     assert re.search(r'class="tab active" data-tab="lectures"', body)
+
+
+def test_a_bookmarked_outline_tab_lands_on_grades(client):
+    """`?tab=outline` is in links, in bookmarks and in this page's own
+    history, and the tab has gone -- the outline and the grades it decides are
+    one tab now. Unlike `?tab=overview` it has a RIGHT answer rather than a
+    safe one, because the thing it named is still on the page."""
+    import re
+    _course_with(client, [])
+    body = client.get("/course/SYSC2004?tab=outline").get_data(as_text=True)
+
+    assert re.search(r'class="tab active" data-tab="grades"', body)
+    shown = re.search(r'data-panel="grades"([^>]*)>', body)
+    assert shown and "hidden" not in shown.group(1)
+    # and the intake it was pointing at is really there
+    assert 'id="outlineSource"' in body
+
+
+def test_the_outline_and_the_grades_it_decides_are_one_tab(client):
+    """Two tabs for one subject meant a student had to know which half of
+    their grades lived where -- and the outline tab held a read-only copy of
+    the pass mark and the components that the grades tab rendered properly
+    one click away."""
+    import re
+    _course_with(client, [])
+    body = client.get("/course/SYSC2004").get_data(as_text=True)
+
+    labels = re.findall(r'<a class="tab[^"]*" data-tab="\w+"[^>]*>([^<]+)</a>', body)
+    assert "Grades" in labels
+    assert "Course Outline" not in labels and "Grade Intelligence" not in labels
+    assert 'data-panel="outline"' not in body
 
 
 def test_a_reset_for_an_unknown_address_answers_the_same_as_a_known_one(client):

@@ -211,7 +211,7 @@ def test_a_countdown_runs_on_the_students_clock_not_the_servers(client):
 
 # ---------------------------------------------------------------- the rail
 
-RAIL = ["Dashboard", "Calendar", "Grade calculator", "Study plan", "Study room",
+RAIL = ["Dashboard", "Calendar", "Grades", "Study plan", "Study room",
         "Brightspace", "Canvas", "Settings", "Feedback"]
 
 

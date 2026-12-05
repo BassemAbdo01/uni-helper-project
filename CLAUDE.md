@@ -2184,10 +2184,70 @@ mirror-image failure: with everything marked it said "nothing left to need" and
 ignored the target just typed, so the box looked dead. It answers the target
 now, reachable or not.
 
-The course workspace still owns the same data and is untouched, on Bassem's
-call: it is the riskiest file in the repo and this change is about where
-things live, not how they are calculated. Remove its outline/grades tabs only
-once he has said the new page is better.
+The course workspace still owns the same data: it is the riskiest file in the
+repo and that change was about where things live, not how they are calculated.
+Its two tabs were later merged into one -- see "Two tabs for one subject" below
+-- on Bassem's own instruction, which is what the old note here was waiting on.
+
+## One Grades experience, and one term of it at a time
+
+Two halves of one subject in two places, twice over. The course workspace had
+**Course Outline** and **Grade Intelligence** as separate tabs, and the rail
+called `/grade-calculator` **Grade calculator** and opened it on a course
+picker and nothing else.
+
+**Two tabs for one subject meant knowing which half lived where.** The outline
+tab held a read-only copy of the pass mark and the components, and the grades
+tab rendered the same components properly with the marks in them -- so the
+first tab was a worse view of the second, one click away. They are one
+**Grades** tab now, and the intake that was the outline tab's only unique
+content is the last section of it (`#outlineSource`, "The outline this is built
+from"), under the marks it decides rather than in a tab of its own.
+
+**`?tab=outline` has a right answer, not a safe one.** `?tab=overview` lands on
+Lectures because the thing it named is gone; the outline is still on the page,
+so that address lands on **Grades**. The distinction matters because both are in
+links, in bookmarks and in this page's own history.
+
+**The rail's Grades link is now a term, not a picker.** `_grades_overview`
+returns one card per course -- the state, and for a course that has an answer a
+**projection of `_compute_official_result`** through `_STANDING_FIELDS`, rendered
+by `window.NexoraStanding`. It computes nothing: a third screen deciding for
+itself would be the `INCOMPLETE · —` against `80.00% · A-` bug with one more
+place to look, and the two screens that already read that engine cannot
+disagree with it.
+
+**A card with nothing to say says so, and never says it with a number.** Four
+states, and they are four different facts: `no_outline`, `unconfirmed` (a
+reading nobody checked -- `_compute_official_result` refuses it anyway),
+`no_marks`, and `unavailable`. `no_marks` is the `current_on_completed` trap
+one level up: that field is 0 rather than null, so a card that printed the
+figure would say **0.00%** for a course nobody has been graded in, which reads
+as a catastrophic grade. And one outline shape this has never met costs its own
+row, never the page -- an overview is not worth a 500.
+
+**The term scoping is what makes simply asking affordable.** The engine is two
+queries a course and `DASHBOARD_COURSE_LIMIT` is 400; a term is five or six.
+That is the `_dashboard_course_grades` argument arriving by another road -- the
+dashboard answers it by pre-filtering to courses that *can* answer, and this
+page answers it by being one term. Three rules around the switcher, each with a
+test:
+
+- **It opens on the term the student is in** (`_current_term_label`), the way
+  the dashboard does.
+- **Opening an older course does not flip the term under it**, or the card just
+  clicked would vanish from the grid it was clicked in. An explicit `?term=`
+  still outranks the opened course.
+- **A term that is not theirs falls back rather than emptying.** An empty grid
+  reads as the feature being broken.
+
+**A training shell is not a course here either.** `is_hidden` is excluded, so
+an EHS module does not sit on the screen a student checks their marks on; the
+dashboard is where Nexora prints what it filed and offers it back.
+
+**The `<select>` took the whole header.** A form field in a flex row grows to
+whatever is left, so "Fall 2026" wrapped onto two lines beside a heading with
+room to spare. `.termpick` is `flex:none;width:auto`.
 
 ## Where this course's outline actually is
 
