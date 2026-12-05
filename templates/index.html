@@ -1161,6 +1161,33 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line-2);border
     } catch { /* an offline student keeps the page they have */ }
   }, 300));
   {% endif %}
+
+  /* The outlines nobody has asked Nexora to read.
+
+     A grading policy was only ever built by a student opening a course
+     workspace, so a plainly-named outline in a course they had not opened was
+     never read -- and with no scheme there is no grade, no pass rules and
+     nowhere for a synced mark to go. This asks once the page has painted, for
+     the reason the sync above does: reading an outline is 37-60 seconds of
+     waiting on Google.
+
+     It says nothing at all unless something was STARTED. A sweep that found
+     nothing is the common case and is not news, and a line about work that is
+     still queued would be a promise with no result behind it. */
+  {% if outline_sweep_due %}
+  addEventListener('load', () => setTimeout(async () => {
+    try {
+      const res = await fetch('/api/analysis/sweep', { method: 'POST' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.ran || !data.started) return;
+      const n = data.started;
+      showUndo(`Nexora is reading ${n} course outline${n === 1 ? '' : 's'} it found. `
+               + `Refresh in a minute to confirm the grading policy.`,
+               () => location.reload(), 'Refresh');
+    } catch { /* an offline student keeps the page they have */ }
+  }, 900));
+  {% endif %}
 })();
 </script>
 {% endblock %}

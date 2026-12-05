@@ -1155,6 +1155,14 @@ class User(db.Model, UserMixin):
     # The last ATTEMPT, so a feed that cannot succeed still backs off.
     last_sync_attempt = db.Column(db.DateTime, nullable=True)
     announce_scan_at = db.Column(db.DateTime, nullable=True)
+    # When Nexora last looked for outlines nobody had asked it to read. The
+    # `last_sync_attempt` column, for exactly its reason: the dashboard asks
+    # for the sweep once it has painted, and with nothing stamped a student
+    # whose courses hold no outline would be asked on every load, for ever.
+    # Written BEFORE the work, so a sweep that finds nothing backs off like
+    # one that finds something -- "it tried and there was nothing" and "it
+    # never ran" are different facts and must not share an answer.
+    outline_sweep_at = db.Column(db.DateTime, nullable=True)
     sync_status = db.Column(db.String(30), default="never")
     sync_message = db.Column(db.Text, default="Not synchronized yet.")
     extension_token = db.Column(db.String(128), default="")
@@ -1558,6 +1566,29 @@ class PublicUsage(db.Model):
     count = db.Column(db.Integer, default=0)
 
 
+class SweepUsage(db.Model):
+    """How many outline analyses nobody asked for have started today.
+
+    `PublicUsage`, for its reason and in its shape. A per-student back-off
+    does not bound the BILL: ten students backing off every three hours is
+    still dozens of analyses in an evening, and an outline analysis is the
+    most expensive thing Nexora does -- roughly 20,500 input and 5,000 output
+    tokens through a three-stage pipeline, against a free key the whole
+    product depends on. So the day has a ceiling of its own.
+
+    Counted here rather than derived from `analysis_job`, because that table
+    is pruned to `ANALYSIS_JOB_KEEP` per course: a quota guard that quietly
+    undercounts as rows age out is worse than no guard, since it fails open
+    at exactly the moment the budget matters.
+
+    Its own table, so `create_all()` builds it wherever it does not exist and
+    `ensure_schema_columns` needs no entry -- the `CourseColour` and
+    `CourseTarget` rule, which is about new TABLES, never new columns.
+    """
+    day = db.Column(db.String(10), primary_key=True)
+    count = db.Column(db.Integer, default=0)
+
+
 class HiddenCourse(db.Model):
     """A per-user tombstone so manually removed courses stay removed after sync."""
     id = db.Column(db.String(64), primary_key=True)
@@ -1760,7 +1791,14 @@ class AnalysisJob(db.Model):
     # of term is noise, and noise is how a real one comes to be ignored.
     seen = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    started_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # No default, deliberately. SQLAlchemy applies a column default whenever
+    # the attribute is None at INSERT, so a row created with
+    # `started_at=None` to say "this is WAITING" was stamped as having
+    # started -- which would occupy an in-flight slot it is not using and
+    # then be declared lost for not finishing work it never began. Every
+    # creation site sets it explicitly, and a waiting one leaves it unset,
+    # which is what makes the state readable.
+    started_at = db.Column(db.DateTime, nullable=True)
     finished_at = db.Column(db.DateTime, nullable=True)
 
 
@@ -1790,6 +1828,11 @@ def ensure_schema_columns():
             # Gemini call, and a student who opens the calendar ten times a day
             # must not cost ten of them.
             "announce_scan_at": "TIMESTAMP NULL",
+            # When the unasked outline sweep last ran. Same reasoning one
+            # feature over, and the same consequence for forgetting the line:
+            # the model would reference a column Postgres does not have and
+            # every query against `user` would raise, which is every page.
+            "outline_sweep_at": "TIMESTAMP NULL",
             "tour_done": "BOOLEAN DEFAULT FALSE",
             "sync_status": "VARCHAR(30) DEFAULT 'never'",
             "sync_message": "TEXT DEFAULT 'Not synchronized yet.'",
@@ -6173,6 +6216,12 @@ def home():
     # `auto_sync_if_needed`, which also re-checks `should_auto_sync`, so a feed
     # answering 403 cannot retry per load and three open tabs run one sync.
     sync_due = bool(load_feed_url()) and should_auto_sync()
+    # The same split one feature over: a plainly-named outline in a course the
+    # student has never opened was never read, because only a workspace render
+    # ever triggered an analysis. This asks after the page has painted, for
+    # the reason the feed sync does -- reading an outline is 37-60 seconds of
+    # waiting on Google and must never happen inside this render.
+    outline_sweep_due = _outline_sweep_due(current_user)
     raw_tasks = load_tasks()
 
     if request.method == "POST":
@@ -6542,6 +6591,7 @@ def home():
         updates_this_week=len(updates_this_week),
         show_all_courses=show_all_courses,
         sync_due=sync_due,
+        outline_sweep_due=outline_sweep_due,
     )
 
 
@@ -14449,10 +14499,53 @@ ANALYSIS_JOB_KEEP = int(os.environ.get("ANALYSIS_JOB_KEEP", "3"))
 # rather than slowing one. Deliberately below the thread total, since the
 # workers still have ordinary requests to serve.
 ANALYSIS_JOB_MAX_RUNNING = int(os.environ.get("ANALYSIS_JOB_MAX_RUNNING", "12"))
+# A job that is WAITING is as live as one that is working: neither has a
+# result, and neither may be pruned or started a second time. Named once,
+# because the two places that ask -- the housekeeping and the "is one already
+# under way" check -- getting different answers is how a queued analysis comes
+# to be deleted by a page view.
+_ANALYSIS_LIVE_STATES = ('running', 'queued')
+# How many waiting analyses one request may start. Small on purpose: this
+# fires from a page the student has just opened, and the point is that their
+# courses get read over the next few visits rather than all at once on the
+# first -- twelve threads is the ceiling, not the target.
+ANALYSIS_SWEEP_PER_REQUEST = int(os.environ.get("ANALYSIS_SWEEP_PER_REQUEST", "2"))
+# The ceiling on analyses nobody asked for, per day, across everyone.
+ANALYSIS_SWEEP_PER_DAY = int(os.environ.get("ANALYSIS_SWEEP_PER_DAY", "40"))
+# How long a student's own sweep backs off for, found or not found.
+ANALYSIS_SWEEP_MIN_MINUTES = int(os.environ.get("ANALYSIS_SWEEP_MIN_MINUTES", "180"))
+# How many of a student's courses one sweep will look at. A four-year degree
+# past `DASHBOARD_COURSE_LIMIT` is 400 courses, and the eligibility check is
+# a query and a bounded parse each.
+ANALYSIS_SWEEP_COURSE_SCAN = int(os.environ.get("ANALYSIS_SWEEP_COURSE_SCAN", "40"))
 # Off for the test suite, which has no event loop to wait on a thread and
 # would race its own assertions against one. The job table and both routes
 # are exercised either way; only the dispatch is inline.
 app.config["NEXORA_ANALYSIS_BACKGROUND"] = True
+
+
+def _sweep_budget_left():
+    row = SweepUsage.query.get(date.today().isoformat())
+    return ANALYSIS_SWEEP_PER_DAY - (row.count if row else 0)
+
+
+def _spend_sweep_budget(n=1):
+    """Charge the day for analyses nobody asked for.
+
+    Charged when one STARTS, never when it finishes, and never refunded on a
+    failure -- `AI_LIMIT`'s rule, which this codebase already tried the other
+    way round and backed out. A pipeline that reads an outline and then fails
+    to parse the reply has already spent the Gemini quota this ceiling exists
+    to protect, so exempting it puts a hole in the guarantee rather than a
+    kindness in the budget.
+    """
+    today = date.today().isoformat()
+    row = SweepUsage.query.get(today)
+    if not row:
+        row = SweepUsage(day=today, count=0)
+        db.session.add(row)
+    row.count = (row.count or 0) + int(n)
+    db.session.commit()
 
 
 def _job_is_lost(job):
@@ -14533,18 +14626,268 @@ def _dispatch_analysis_job(job_id):
 
 
 def _prune_analysis_jobs(user_id, course):
-    keep = [j.id for j in (AnalysisJob.query
-                           .filter(AnalysisJob.user_id == user_id,
-                                   AnalysisJob.course_full == course,
-                                   AnalysisJob.state != 'running')
-                           .order_by(AnalysisJob.created_at.desc())
+    # `state != 'running'` was the whole filter until the queue existed, and
+    # it would delete a QUEUED row -- work that has not been done yet, thrown
+    # away by housekeeping, silently, which reads as the sweep never having
+    # found the outline. A job is live while it is waiting as well as while it
+    # is working; only a FINISHED one is a record to be kept three of.
+    done = AnalysisJob.query.filter(AnalysisJob.user_id == user_id,
+                                    AnalysisJob.course_full == course,
+                                    ~AnalysisJob.state.in_(_ANALYSIS_LIVE_STATES))
+    keep = [j.id for j in (done.order_by(AnalysisJob.created_at.desc())
                            .limit(max(1, ANALYSIS_JOB_KEEP)).all())]
     query = AnalysisJob.query.filter(AnalysisJob.user_id == user_id,
                                      AnalysisJob.course_full == course,
-                                     AnalysisJob.state != 'running')
+                                     ~AnalysisJob.state.in_(_ANALYSIS_LIVE_STATES))
     if keep:
         query = query.filter(~AnalysisJob.id.in_(keep))
     query.delete(synchronize_session=False)
+
+
+def _outline_sweep_target(user_id, course):
+    """The document an UNASKED analysis of this course may read, or why not.
+
+    Returns `(row, reason)` -- a row when the sweep may read it, and a short
+    reason when it may not, because a sweep that reports only a count is a
+    number nobody can act on. The `_why_no_scheme` lesson, one step earlier.
+
+    **Eligibility is `_outline_analysis_target`'s, not a second opinion.**
+    That function already answers "there is no outline here", "this one still
+    has to be fetched from Brightspace" and "marks have been entered by
+    hand", and the last of those is the dangerous one: an analysis's final act
+    is to delete every `GradeEntry` for the course, which is right for an
+    analysis somebody PRESSED and would silently destroy a calculator a
+    student built themselves. Restating those rules here is how the sweep and
+    the page come to disagree about which outlines are safe to read unasked.
+
+    What this adds is the two questions that only apply to work nobody asked
+    for:
+
+    * **a policy already on file ends it.** A re-analysis is a legitimate
+      thing for a student to ask for -- a new outline replaces the old scheme
+      -- and is never something to do to them unprompted.
+    * **the finder has to be CONFIDENT.** This is the whole safety argument.
+      `confident` means the document's own title says what it is, or its
+      contents parse as a grading scheme, and an unasked analysis WRITES a
+      grading policy. Where nothing can vouch, the workspace already asks the
+      student which document it is (`needs_pick`), and that question belongs
+      to a page they are looking at rather than to a sweep running behind
+      them.
+
+    **And it is asked once.** Any job on file for this course -- finished,
+    failed or waiting -- ends it, because a sweep that retries is a sweep that
+    spends the quota on the same outline every few hours for the rest of
+    term. A student who wants another go has the button; `_prune_analysis_jobs`
+    keeps at least one finished row per course, so the record survives.
+    """
+    if CourseOutlineProfile.query.filter_by(user_id=user_id, course_full=course).first():
+        return None, "already analysed"
+    if AnalysisJob.query.filter_by(user_id=user_id, course_full=course, kind='outline').first():
+        return None, "already tried once"
+    # Confidence first: it is the cheaper of the two passes over the
+    # candidates and the one that rejects most courses, and `_best_outline_row`
+    # is the one definition of which row leads.
+    row, confident = _best_outline_row(user_id, course)
+    if row is None:
+        return None, "no outline document found"
+    if not confident:
+        return None, "nothing has vouched for the document"
+    target, _guessed, refusal = _outline_analysis_target(user_id, course, '', auto=True)
+    if refusal:
+        payload = refusal[0] if isinstance(refusal, tuple) else {}
+        if payload.get("needs_content"):
+            return None, "the document still has to be fetched from Brightspace"
+        if payload.get("skipped") == "entered_marks":
+            return None, "marks have been entered by hand"
+        return None, "nothing to analyse"
+    return target, ""
+
+
+def _queue_outline_analysis(user_id, course):
+    """Write a waiting job for an outline nobody has asked Nexora to read.
+
+    `state='queued'` rather than a table of its own: the row already carries
+    every identity the worker needs, the status route already answers about
+    the newest job for a course, and a parallel queue would have to be taught
+    to `_prune_analysis_jobs`, `_job_is_lost` and the in-flight cap
+    separately. The `AnalysisJob` docstring says `started_at` is measured
+    rather than assumed precisely so that "a queue in front of the worker
+    would make the wait start later than the ask" -- this is that queue.
+
+    **`started_at` stays None.** It is what makes a lost job detectable and
+    what the in-flight cap counts, so a waiting row that carried a timestamp
+    would occupy a slot it is not using and then be declared lost for not
+    finishing work it never began.
+
+    `auto=True` and `guessed=True` are the honest description of what this is:
+    nobody chose the document and nobody asked for the reading. Both ride on
+    the row because the worker has no request left to ask.
+    """
+    row, reason = _outline_sweep_target(user_id, course)
+    if row is None:
+        return None, reason
+    job = AnalysisJob(id=uuid4().hex, user_id=user_id, course_full=course, kind='outline',
+                      content_id=row.id, source_uid=row.source_uid or '',
+                      source_title=(row.title or '')[:500], guessed=True,
+                      auto=True, state='queued', started_at=None)
+    db.session.add(job)
+    return job, ""
+
+
+def _drain_analysis_queue(user_id=None, limit=None):
+    """Start waiting analyses, up to what the cap and the day's budget allow.
+
+    Two ceilings, and they bound two different things. `ANALYSIS_JOB_MAX_RUNNING`
+    bounds the CONNECTIONS -- each analysis holds one for the minute it runs,
+    so an unbounded drain turns a busy evening into an exhausted pool, which
+    breaks every page rather than slowing one. `ANALYSIS_SWEEP_PER_DAY` bounds
+    the QUOTA, which is the scarcer of the two and the one a free key runs out
+    of first.
+
+    **The promotion is a compare-and-set, not a read then a write.** Two
+    gunicorn workers draining at the same instant would otherwise both read
+    the same waiting row and both start it, which spends the quota twice and
+    has two threads write one profile -- the race `start_outline_analysis`
+    already guards with its "one job per course" check, arriving by the back
+    door. The UPDATE names the state it expects, so exactly one worker's
+    rowcount is 1.
+    """
+    limit = ANALYSIS_SWEEP_PER_REQUEST if limit is None else int(limit)
+    out = {"started": 0, "waiting": 0, "stopped": ""}
+    waiting = AnalysisJob.query.filter(AnalysisJob.state == 'queued',
+                                       AnalysisJob.kind == 'outline')
+    if user_id is not None:
+        waiting = waiting.filter(AnalysisJob.user_id == user_id)
+    # Counted rather than taken from the length of the page below it: `limit`
+    # bounds how many are STARTED, and reporting the slice as the queue would
+    # make "waiting" a measurement of the batch size. Pin invariants, never
+    # measurements -- including in what a route reports.
+    out["waiting"] = waiting.count()
+    # Identities, not ORM rows. With `NEXORA_ANALYSIS_BACKGROUND` off the
+    # dispatch runs inline and expires the session, so a row object held
+    # across an iteration would re-fetch mid-loop -- the identity-map trap
+    # `_dispatch_analysis_job` already has a comment about.
+    picks = [(j.id, j.course_full, j.user_id) for j in
+             waiting.order_by(AnalysisJob.created_at.asc()).limit(max(0, limit)).all()]
+    if not picks or limit <= 0:
+        return out
+    budget = _sweep_budget_left()
+    if budget <= 0:
+        # Said, not inferred from a zero. "Nothing was waiting" and "the day's
+        # allowance is gone" want different things done, and folding them
+        # together is the `/api/sync/auto` mistake where a student whose feed
+        # was unreachable looked exactly like one who had just synced.
+        out["stopped"] = "budget"
+        return out
+    floor = datetime.utcnow() - timedelta(seconds=ANALYSIS_JOB_TIMEOUT_SECONDS)
+    busy = AnalysisJob.query.filter(AnalysisJob.state == 'running',
+                                    AnalysisJob.started_at >= floor).count()
+    room = ANALYSIS_JOB_MAX_RUNNING - busy
+    if room <= 0:
+        out["stopped"] = "busy"
+        return out
+    allowed = min(limit, room, budget)
+    started = []
+    for job_id, course, job_user in picks:
+        if len(started) >= allowed:
+            break
+        # The world may have moved since this was queued: the student may have
+        # analysed the course themselves, or entered marks, either of which
+        # makes reading it unasked the wrong thing to do. Re-asked rather than
+        # trusted, the `recourse` rule where the destination is re-resolved on
+        # apply rather than taken from the plan.
+        if CourseOutlineProfile.query.filter_by(user_id=job_user,
+                                                course_full=course).first():
+            AnalysisJob.query.filter_by(id=job_id, state='queued').delete(
+                synchronize_session=False)
+            db.session.commit()
+            continue
+        claimed = (AnalysisJob.query.filter_by(id=job_id, state='queued')
+                   .update({"state": "running", "started_at": datetime.utcnow()},
+                           synchronize_session=False))
+        if not claimed:
+            continue
+        # Committed before the thread starts, or the worker's own session
+        # cannot see the row it was handed -- and before the budget is spent,
+        # so a crash between the two over-counts the day rather than handing
+        # out a second allowance.
+        db.session.commit()
+        _spend_sweep_budget()
+        started.append(job_id)
+        _dispatch_analysis_job(job_id)
+    out["started"] = len(started)
+    out["waiting"] = max(0, out["waiting"] - len(started))
+    return out
+
+
+def _sweep_courses_for(user_id):
+    """Which of a student's courses an unasked analysis would even consider.
+
+    Decided in three queries rather than one per course, the
+    `_dashboard_course_grades` rule: the per-course check is a query and a
+    bounded parse each, and a four-year degree is past
+    `DASHBOARD_COURSE_LIMIT`.
+
+    **A training shell is not a course here either.** `is_hidden` is excluded,
+    so an EHS or WHMIS module never spends a Gemini call on an outline it does
+    not have -- and a course the student put back is considered again, because
+    the flag is the only record of that decision.
+    """
+    profiled = {p.course_full for p in CourseOutlineProfile.query
+                .filter_by(user_id=user_id)
+                .with_entities(CourseOutlineProfile.course_full).all()}
+    hidden = {c.course_code for c in SyncedCourse.query.filter_by(user_id=user_id)
+              .with_entities(SyncedCourse.course_code, SyncedCourse.is_hidden).all()
+              if bool(c.is_hidden)}
+    tried = {j.course_full for j in AnalysisJob.query
+             .filter_by(user_id=user_id, kind='outline')
+             .with_entities(AnalysisJob.course_full).all()}
+    codes = [c for (c,) in db.session.query(CourseContent.course_full)
+             .filter(CourseContent.user_id == user_id).distinct().all()]
+    # The exclusions are COUNTED, not silently dropped. This filter and
+    # `_outline_sweep_target` both refuse courses, and with only the second
+    # one explaining itself a report read "0 queued" with an empty reason
+    # list -- which is the `74 of 90 have no scheme` problem exactly, in the
+    # tool written to answer it.
+    out, skipped = [], {}
+    for code in sorted(set(codes)):
+        if not code or code == "OTHER":
+            continue
+        if code in profiled:
+            skipped["already analysed"] = skipped.get("already analysed", 0) + 1
+        elif code in tried:
+            skipped["already tried once"] = skipped.get("already tried once", 0) + 1
+        elif code in hidden:
+            skipped["filed as non-academic"] = skipped.get("filed as non-academic", 0) + 1
+        else:
+            out.append(code)
+    return out[:ANALYSIS_SWEEP_COURSE_SCAN], skipped
+
+
+def _sweep_outline_analyses(user_id, queue_only=False):
+    """Queue what qualifies for this student, then start what the day allows.
+
+    Queueing and starting are separate because they cost different things.
+    Queueing is a few queries and writes no analysis, so it is safe to do on
+    a sync; starting spends the quota, so it is bounded by the day's budget
+    and by how many are already in flight.
+    """
+    courses, skipped = _sweep_courses_for(user_id)
+    out = {"queued": 0, "skipped": skipped, "started": 0, "waiting": 0, "stopped": ""}
+    for course in courses:
+        job, reason = _queue_outline_analysis(user_id, course)
+        if job is not None:
+            out["queued"] += 1
+        elif reason:
+            out["skipped"][reason] = out["skipped"].get(reason, 0) + 1
+    if out["queued"]:
+        db.session.commit()
+    if queue_only:
+        out["waiting"] = AnalysisJob.query.filter_by(
+            user_id=user_id, kind='outline', state='queued').count()
+        return out
+    out.update(_drain_analysis_queue(user_id=user_id))
+    return out
 
 
 def _analysis_job_payload(job):
@@ -14561,6 +14904,15 @@ def _analysis_job_payload(job):
                          if (job.started_at or job.created_at) else ""}
     started = job.started_at or job.created_at
     out["waited_seconds"] = round((datetime.utcnow() - started).total_seconds(), 1) if started else 0
+    # A waiting job has not started, and saying it has would put a spinner on
+    # a page for work that may not begin for hours. `queued` is reported as
+    # itself, with the sentence the page shows, because an analysis nobody
+    # asked for is news to the student either way -- and silence while it
+    # waits is indistinguishable from nothing having been found.
+    if job.state == 'queued':
+        out["queued"] = True
+        out["answer"] = ("Nexora found what looks like this course's outline and will "
+                         "read it shortly. Press Analyze grading to read it now.")
     if job.state in ('done', 'failed'):
         out["status"] = int(job.http_status or 200)
         out["unseen"] = not bool(job.seen)
@@ -14669,6 +15021,38 @@ def start_outline_analysis(course_code):
         return jsonify({"error": "Nexora is reading several outlines at once right now. "
                                  "Press Analyze grading again in a minute and it will "
                                  "start.", "retryable": True, "reason": "busy"}), 503
+    # A job the sweep queued for this course is CLAIMED rather than
+    # duplicated. The live check above only ever asked about `running`, so a
+    # waiting row was invisible here: a student pressing Analyze grading would
+    # create a SECOND job for the same outline, two threads would write one
+    # profile, and whichever finished last would win -- exactly the race that
+    # check exists to prevent, arriving by the back door.
+    #
+    # Starting it is right rather than merely harmless: the queue exists
+    # because nobody had asked, and somebody just has. It is below the cap on
+    # purpose -- jumping the queue must not jump the ceiling that bounds how
+    # many database connections are held at once -- and it does NOT charge
+    # `SweepUsage`, because that ceiling is on analyses nobody asked for and
+    # this one was asked for.
+    queued = (AnalysisJob.query
+              .filter_by(user_id=user_id, course_full=course, kind='outline', state='queued')
+              .order_by(AnalysisJob.created_at.asc()).first())
+    if queued is not None:
+        queued.content_id = row.id
+        queued.source_uid = row.source_uid or ''
+        queued.source_title = (row.title or '')[:500]
+        # What this is now is the caller's answer, not the queue's: a uid the
+        # student named is not a guess, and `auto` is the caller saying nobody
+        # chose. Left at the queue's values, a document they picked by hand
+        # would still be second-guessed by the confirmation step.
+        queued.guessed = bool(guessed)
+        queued.auto = bool(auto)
+        queued.state = 'running'
+        queued.started_at = datetime.utcnow()
+        db.session.commit()
+        job_id = queued.id
+        _dispatch_analysis_job(job_id)
+        return jsonify(_analysis_job_payload(AnalysisJob.query.get(job_id))), 202
     _prune_analysis_jobs(user_id, course)
     job = AnalysisJob(id=uuid4().hex, user_id=user_id, course_full=course, kind='outline',
                       content_id=row.id, source_uid=row.source_uid or '',
@@ -14740,6 +15124,72 @@ def acknowledge_outline_analysis(course_code):
         job.seen = True
         db.session.commit()
     return jsonify({"ok": True})
+
+
+def _outline_sweep_due(user):
+    """Whether the dashboard should ask for a sweep at all.
+
+    One column read and, at most, one query. The expensive question -- which
+    of this student's courses hold an outline nobody has read -- is the
+    endpoint's, not the page's: `/api/sync/auto`'s split, where the flag
+    decides whether to ASK and the endpoint decides whether to DO. A page an
+    hour old, or three open tabs, cannot force a second sweep, because the
+    stamp is written before the work.
+    """
+    if not ANALYSIS_SWEEP_PER_DAY:
+        return False
+    last = getattr(user, "outline_sweep_at", None)
+    if last and (datetime.utcnow() - last).total_seconds() < ANALYSIS_SWEEP_MIN_MINUTES * 60:
+        # Still ask while something of theirs is waiting: the back-off is
+        # there to stop Nexora LOOKING too often, and a job already queued has
+        # been found. Without this a sweep that filled the queue and then ran
+        # out of the day's budget would leave it to sit for three hours.
+        return bool(AnalysisJob.query.filter_by(
+            user_id=user.id, kind='outline', state='queued').first())
+    return True
+
+
+# POST, for the reason `/api/sync/auto` and `/api/tour` are: this spends the
+# shared Gemini quota, and a GET that changes something can be fired by a
+# link, an <img> tag or a crawler.
+@app.post("/api/analysis/sweep")
+@ai_limit
+@login_required
+@requires_active
+def sweep_analyses():
+    """Read the outlines nobody has asked Nexora to read.
+
+    A grading policy was only ever produced by a student opening a course
+    workspace, so a plainly-named outline sitting in a course they had not
+    opened was never read -- and until it is read there is no scheme, which
+    means no grade, no pass rules and nowhere for a synced mark to go. 44 of
+    this account's courses were in exactly that state.
+
+    **There is no scheduler**, so this runs when a request arrives, and the
+    request it rides on is the student's own dashboard: they are present, so
+    the quota is spent on somebody who will see the result, and a dormant
+    account costs nothing. `ai_limit` is on it because the question is never
+    "does this call Gemini" but "can anything it calls reach Gemini".
+
+    `ran` and the counts are kept apart, the `/api/sync/auto` lesson: a sweep
+    that was not due, one that found nothing, and one that found work and had
+    no budget left to start it are three different facts, and a caller left to
+    infer them from a zero folds them into one.
+    """
+    user = current_user
+    if not _outline_sweep_due(user):
+        return jsonify({"ran": False, "reason": "not_due", "queued": 0, "started": 0})
+    # Stamped and committed BEFORE the work, because the work is slow and a
+    # student with three tabs open fires three of these -- `last_sync_attempt`'s
+    # rule, where a stamp written afterwards means a failure retries on every
+    # page load for ever.
+    user.outline_sweep_at = datetime.utcnow()
+    db.session.commit()
+    result = _sweep_outline_analyses(user.id)
+    return jsonify({"ran": True, "queued": result["queued"], "started": result["started"],
+                    "waiting": result["waiting"], "stopped": result["stopped"],
+                    "skipped": result["skipped"],
+                    "budget_left": max(0, _sweep_budget_left())})
 
 
 def _scheme_groups(analysis, components):
@@ -16682,6 +17132,22 @@ def _import_content(user, payload):
         else:
             course_row.last_sync_error = ""
     db.session.commit()
+    # Every future course gets its outline read without anybody opening it.
+    #
+    # QUEUED here, never started: a first sync carries every course a student
+    # has ever taken, and starting an analysis per course would put twenty
+    # threads on Google at once on the one path that must not be slow -- each
+    # holding a database connection for the minute it runs. The drain is
+    # bounded and happens where the student is.
+    #
+    # Wrapped, because the marks and the material landing is the job and the
+    # queueing beside them is decoration: an outline shape this has never met
+    # must not fail a sync. The `_announce_posted_marks` rule.
+    try:
+        _sweep_outline_analyses(user.id, queue_only=True)
+    except Exception as exc:                                     # noqa: BLE001
+        db.session.rollback()
+        app.logger.warning("Could not queue outline analyses after sync: %s", exc)
     result = {**counts, "received": received, "stored": len(items),
               "replaced_courses": replace_courses}
     if dropped:

@@ -2344,6 +2344,124 @@ together destroyed entered marks. Measured on a throwaway database before the
 guard: one hand-entered Midterm 27/30, removed. `auto` is checked SERVER-side,
 because a flag a caller can forget is no protection.
 
+## An outline nobody opened the course for was never read
+
+A grading policy has only ever been produced by a student OPENING a course
+workspace, which analyses a detected outline on its own. So a plainly-named
+outline in a course they had not opened sat there unread -- and with no scheme
+there is no grade, no pass rules, and nowhere for a synced mark to go.
+`remap_grade_items.py --plan` put a number on it against production: **74 of
+90 courses with a grade book had no scheme, and 44 of those were exactly
+this** -- `_why_no_scheme` saying "an outline is on file, named plainly, and
+was never analysed". Nothing was broken. Nobody had ever asked.
+
+**There is no scheduler**, so the sweep runs when a request arrives, and the
+request it rides on is the student's own dashboard -- asked for after the page
+has painted, the `/api/sync/auto` shape, because reading an outline is 37-60
+seconds of waiting on Google and must never be inside a render. That choice is
+worth stating as a property rather than a workaround: the quota is spent on
+somebody who is there to see the result, and a dormant account costs nothing.
+`POST /api/analysis/sweep`, behind `ai_limit`, because the question is never
+"does this call Gemini" but "can anything it calls reach Gemini".
+
+**Queueing and starting are separated because they cost different things.**
+`AnalysisJob` gained a `queued` state rather than a table of its own -- the row
+already carries every identity the worker needs, the status route already
+answers about the newest job for a course, and a parallel queue would have to
+be taught to `_prune_analysis_jobs`, `_job_is_lost` and the in-flight cap one
+at a time. The `AnalysisJob` docstring already said `started_at` is measured
+rather than assumed precisely so "a queue in front of the worker would make
+the wait start later than the ask". This is that queue.
+
+- **`_import_content` queues; it never starts.** A first sync carries every
+  course a student has ever taken, so starting one analysis per course would
+  put twenty threads on Google at once on the one path that must not be slow,
+  each holding a database connection for the minute it runs. Wrapped, too: the
+  marks and the material landing is the job and this is decoration beside it.
+- **`started_at` stays None on a waiting row, and the column lost its
+  default.** SQLAlchemy applies a column default whenever the attribute is
+  None at INSERT, so a row created with `started_at=None` to mean "waiting"
+  was stamped as started -- which occupies an in-flight slot it is not using
+  and is then declared **lost** for not finishing work it never began. Found
+  by the test, not by reading.
+- **`_prune_analysis_jobs` filtered on `state != 'running'`**, which would
+  have deleted queued work as housekeeping -- silently, which reads as the
+  sweep never having found the outline. A job is live while it WAITS as well
+  as while it works; only a finished one is a record to keep three of.
+  `_ANALYSIS_LIVE_STATES` is that named once, because the two places that ask
+  getting different answers is the whole bug.
+- **Pressing Analyze CLAIMS the waiting job.** The live check only ever asked
+  about `running`, so a waiting row was invisible to the route a student's own
+  click goes through: a second job for the same outline, two threads writing
+  one profile, whichever finished last winning. It sits BELOW the in-flight
+  cap -- jumping the queue must not jump the ceiling -- and it does not charge
+  `SweepUsage`, because that ceiling is on analyses nobody asked for and this
+  one was asked for. It also overwrites `guessed` and `auto` with the caller's
+  answer, or a document the student named by hand would go on being
+  second-guessed by the confirmation step.
+
+**Two ceilings, bounding two different things.** `ANALYSIS_JOB_MAX_RUNNING`
+bounds database CONNECTIONS. `SweepUsage` bounds the QUOTA, which a free key
+runs out of first -- `PublicUsage`'s shape and its reasoning, because a
+per-student back-off does not bound the bill: ten students backing off every
+three hours is still dozens of the most expensive thing Nexora does. It is
+counted in its own table rather than derived from `analysis_job`, which is
+pruned per course: a quota guard that undercounts as rows age out fails open
+at exactly the moment the budget matters. The charge is made when an analysis
+STARTS and never refunded on failure -- `AI_LIMIT`'s rule, already tried the
+other way round and backed out.
+
+**`User.outline_sweep_at` is `last_sync_attempt` again**, written before the
+work: without it a student whose courses hold no outline is asked on every
+dashboard load for ever, and "it tried and there was nothing" and "it never
+ran" are different facts. It still asks while something of theirs is WAITING,
+or a sweep that filled the queue and then ran out of budget would leave it
+sitting for three hours.
+
+**What it may read is `_outline_sweep_target`, and it is one definition.** It
+delegates to `_outline_analysis_target(..., auto=True)` rather than restating
+the rules, because that function already answers "there is no outline here",
+"this one still has to be fetched from Brightspace" and -- the dangerous one
+-- "marks have been entered by hand", which matters because an analysis's last
+act is to delete every `GradeEntry` for the course. What it adds is the two
+questions that only apply to work nobody asked for: a policy already on file
+ends it, and **the finder has to be `confident`**. That is the whole safety
+argument: an unasked analysis WRITES a grading policy, and where nothing can
+vouch the workspace already asks the student which document it is -- a
+question that belongs to a page they are looking at, not to a sweep running
+behind them. **And it is asked once**: any job on file ends it, so this cannot
+become a sweep that re-reads one outline every few hours for the rest of term.
+
+**The exclusions are counted, not dropped.** `_sweep_courses_for` and
+`_outline_sweep_target` both refuse courses, and with only the second
+explaining itself the report read "0 queued" above an empty reason list --
+which is the `74 of 90` problem reappearing inside the tool written to answer
+it. A training shell is excluded too (`is_hidden`), so an EHS module never
+spends a call on an outline it does not have.
+
+`scripts/analyze_pending_outlines.py --plan/--apply` is for the 44 already on
+file. **`--apply` QUEUES; it does not analyse** -- 44 analyses in one shell
+session is a free key's whole day in half an hour, 44 held connections, and a
+dependency on a shell that may drop. `--start N` starts N for checking.
+
+Driven end to end on a seeded course before it shipped: the dashboard said
+"Nexora is reading 1 course outline it found", the job finished 200, the
+profile was written `confirmed: False` with 20/15/25/40 and both pass rules,
+the budget was charged exactly one, and the Grades page met it with **one tap**
+-- which became the official result with both rules rendered as pending rather
+than failed.
+
+**`test_it_is_asked_once` pinned nothing at first.** It passed with the
+per-course check deleted, because `_sweep_courses_for` filters the same
+courses out one level up -- so what the check actually guarantees is that
+`_queue_outline_analysis` is safe for ANY caller, including the script, which
+builds its own list. That is pinned where it lives now. Every other rule above
+was confirmed load-bearing by disabling it and watching exactly its own test
+go red in `tests/test_outline_sweep.py`, and the new column was verified the
+way this file prescribes -- a real database with `outline_sweep_at` dropped
+and `sweep_usage` removed, which is the shape production is in today, imported
+against in a second process.
+
 ## A model confirms the document, and asks when it cannot
 
 `_model_confirms_the_outline`. The finder above is good at "this title names
