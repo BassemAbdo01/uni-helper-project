@@ -1,0 +1,430 @@
+"""Filing a grade item on the student's own scheme.
+
+The string tiers are in `tests/corpus/item_naming.py`, which is where a rule
+that can be written down belongs. This file is about the two things a string
+rule must not do:
+
+- **the model tier**, for an item three string rules refused -- `Mid_MCQ`
+  against a component called `Midterm`, `PA Quiz 1` against `Tutorial
+  Practices`. A model is right about those far more often than not and is
+  never trusted with a grade unasked, so it APPLIES only what it was sure
+  about and PROPOSES the rest.
+- **asking once.** A course with one genuinely unrelated orientation quiz
+  must not spend a Gemini call on every visit for the rest of term, so the
+  outcome is recorded even when the outcome is "nothing fits".
+
+And one rule the whole file rests on: nothing here can reach an item the
+string tiers placed, or one the student settled.
+"""
+
+import os
+import sys
+from uuid import uuid4
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import app as nexora  # noqa: E402
+
+PASSWORD = "correct-horse-battery"
+SCHEME = [{"name": "Midterm", "weight": 40, "category": "exam"},
+          {"name": "Final Exam", "weight": 60, "category": "exam"}]
+
+
+@pytest.fixture()
+def student(client):
+    email = f"map{uuid4().hex[:6]}@carleton.ca"
+    client.post("/signup", data={"name": "M", "email": email, "password": PASSWORD})
+    with nexora.app.app_context():
+        return nexora.User.query.filter_by(email=email).first().id
+
+
+def policy(user_id, course="SYSC2310", scheme=SCHEME):
+    import json
+    with nexora.app.app_context():
+        nexora.db.session.add(nexora.CourseOutlineProfile(
+            id=uuid4().hex, user_id=user_id, course_full=course, pass_mark=50,
+            grading_json=json.dumps({"components": scheme, "input_components": scheme,
+                                     "pass_mark": 50, "confirmed": True})))
+        for comp in scheme:
+            nexora.db.session.add(nexora.GradeEntry(
+                id=uuid4().hex, user_id=user_id, course_full=course,
+                name=comp["name"], weight=comp["weight"],
+                category=comp["category"], score=None, max_score=None))
+        nexora.db.session.commit()
+
+
+def item(user_id, name, course="SYSC2310", *, uid=None, mapped="", source="none",
+         points=8.0, out_of=10.0):
+    uid = uid or ("g:" + name)
+    with nexora.app.app_context():
+        nexora.db.session.add(nexora.SyncedGrade(
+            id=uuid4().hex, user_id=user_id, course_full=course, origin="brightspace",
+            item_uid=uid, name=name, grade_type="Numeric", points=points,
+            max_points=out_of, displayed="%g / %g" % (points, out_of),
+            mapped_to=mapped, map_source=source))
+        nexora.db.session.commit()
+    return uid
+
+
+def row(user_id, uid, course="SYSC2310"):
+    with nexora.app.app_context():
+        return nexora.SyncedGrade.query.filter_by(
+            user_id=user_id, course_full=course, item_uid=uid).first()
+
+
+def mapping_reply(reply, calls=None):
+    """A `_gemini_json` stand-in that answers only the mapping call.
+
+    Discriminated on this prompt's own wording: every other Gemini-backed
+    feature calls the same function, and replying to all of them would hand
+    one of them an answer shaped for a different question.
+    """
+    def call(system, user, *args, **kwargs):
+        if "grade book items" in system or "grade book item" in system:
+            if calls is not None:
+                calls.append(user)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        raise RuntimeError("Gemini is not configured")
+    return call
+
+
+def propose(monkeypatch, user_id, reply, course="SYSC2310", calls=None):
+    monkeypatch.setattr(nexora, "_gemini_json", mapping_reply(reply, calls))
+    with nexora.app.app_context():
+        return nexora._propose_grade_mappings(user_id, course)
+
+
+# --------------------------------------------------------------------------
+# the model may only ever choose from the list the server built
+# --------------------------------------------------------------------------
+
+def test_the_model_picks_one_of_the_components_it_was_given(client, student, monkeypatch):
+    policy(student)
+    uid = item(student, "Mid_MCQ")
+
+    applied, proposed, asked = propose(
+        monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
+    assert (applied, proposed, asked) == (1, 0, 1)
+    assert row(student, uid).mapped_to == "Midterm"
+    assert row(student, uid).map_source == "model"
+
+
+def test_a_component_the_model_invents_can_never_come_back(client, student, monkeypatch):
+    """It answers with a NUMBER, so there is nothing for a hallucinated name to
+    travel on -- the `_model_confirms_the_outline` and `_resolve_known_course`
+    rule. A mark filed under a component the scheme does not have is a mark
+    nothing can ever read."""
+    policy(student)
+    uid = item(student, "Mid_MCQ")
+
+    applied, _proposed, _asked = propose(
+        monkeypatch, student,
+        {"map": [{"item": 1, "component": "Comprehensive Viva", "sure": True}]})
+    assert applied == 0
+    assert row(student, uid).mapped_to == ""
+
+
+@pytest.mark.parametrize("where", [3, 99, -1])
+def test_a_number_outside_the_list_is_refused(client, student, monkeypatch, where):
+    """Never clamped to the nearest component: the nearest one is not a
+    reading of anything."""
+    policy(student)
+    uid = item(student, "Mid_MCQ")
+
+    applied, proposed, _asked = propose(
+        monkeypatch, student,
+        {"map": [{"item": 1, "component": where, "sure": True}]})
+    assert (applied, proposed) == (0, 0)
+    assert row(student, uid).mapped_to == ""
+
+
+def test_an_item_number_outside_the_list_is_refused(client, student, monkeypatch):
+    policy(student)
+    uid = item(student, "Mid_MCQ")
+
+    propose(monkeypatch, student,
+            {"map": [{"item": 7, "component": 1, "sure": True}]})
+    assert row(student, uid).mapped_to == ""
+
+
+def test_a_reply_wrapped_in_a_list_is_unwrapped(client, student, monkeypatch):
+    """flash-lite does this often enough that reading it as "nothing matched"
+    would be the commonest failure -- the `_outline_amendment_edits` trap."""
+    policy(student)
+    uid = item(student, "Mid_MCQ")
+
+    propose(monkeypatch, student,
+            [{"map": [{"item": 1, "component": 1, "sure": True}]}])
+    assert row(student, uid).mapped_to == "Midterm"
+
+
+def test_a_model_that_cannot_be_reached_changes_nothing(client, student, monkeypatch):
+    """No Gemini key, a 429, a timeout. A self-hosted install behaves exactly
+    as this did before the tier existed."""
+    policy(student)
+    uid = item(student, "Mid_MCQ")
+
+    assert propose(monkeypatch, student, RuntimeError("429")) == (0, 0, 0)
+    assert row(student, uid).mapped_to == ""
+    assert row(student, uid).map_source == "none"
+
+
+# --------------------------------------------------------------------------
+# sure applies, unsure proposes, and only the student's yes writes a grade
+# --------------------------------------------------------------------------
+
+def test_an_unsure_answer_is_a_proposal_and_nothing_else(client, student, monkeypatch):
+    """"Never auto-map with low confidence." The proposal is shown with a yes
+    and a no beside it; the component figure does not move until one is
+    pressed."""
+    policy(student)
+    uid = item(student, "PA Quiz 1")
+
+    applied, proposed, asked = propose(
+        monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": False}]})
+    assert (applied, proposed, asked) == (0, 1, 1)
+    stored = row(student, uid)
+    assert stored.mapped_to == ""
+    assert stored.suggested_to == "Midterm"
+    assert stored.map_source == "unsure"
+
+
+def test_a_proposal_is_still_an_uncovered_item(client, student, monkeypatch):
+    """It has not been counted, so saying otherwise would be the app claiming
+    a mark it has not applied."""
+    policy(student)
+    item(student, "PA Quiz 1")
+    propose(monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": False}]})
+
+    with nexora.app.app_context():
+        found = nexora._uncovered_gradebook_items(student, "SYSC2310")
+    assert [x["name"] for x in found] == ["PA Quiz 1"]
+    assert found[0]["suggested"] == "Midterm"
+    assert found[0]["unasked"] is False
+
+
+def test_the_student_accepting_a_proposal_is_what_applies_it(client, student, monkeypatch):
+    policy(student)
+    uid = item(student, "PA Quiz 1")
+    propose(monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": False}]})
+
+    res = client.post("/api/course/SYSC2310/synced-grades/map",
+                      json={"item_uid": uid, "component": "Midterm"})
+    assert res.status_code == 200
+    stored = row(student, uid)
+    assert stored.mapped_to == "Midterm"
+    assert stored.map_source == "student"
+
+
+def test_a_proposal_the_student_declines_is_not_proposed_again(client, student,
+                                                               monkeypatch):
+    policy(student)
+    uid = item(student, "PA Quiz 1")
+    propose(monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": False}]})
+    client.post("/api/course/SYSC2310/synced-grades/map",
+                json={"item_uid": uid, "component": ""})
+
+    calls = []
+    assert propose(monkeypatch, student, {"map": []}, calls=calls) == (0, 0, 0)
+    assert calls == [], "a settled item was put to the model again"
+    assert row(student, uid).map_source == "skip"
+
+
+# --------------------------------------------------------------------------
+# asked once, whatever the answer
+# --------------------------------------------------------------------------
+
+def test_nothing_fits_is_an_answer_and_is_remembered(client, student, monkeypatch):
+    """A course with one safety-training quiz in it would otherwise spend a
+    Gemini call every time the student opened their grades, for ever."""
+    policy(student)
+    uid = item(student, "FED Student Health and Safety Awareness Training Quiz")
+
+    applied, proposed, asked = propose(
+        monkeypatch, student, {"map": [{"item": 1, "component": 0, "sure": True}]})
+    assert (applied, proposed, asked) == (0, 0, 1)
+    assert row(student, uid).map_source == "nofit"
+
+    calls = []
+    assert propose(monkeypatch, student, {"map": []}, calls=calls) == (0, 0, 0)
+    assert calls == []
+
+
+def test_an_item_the_string_tiers_placed_is_never_put_to_a_model(client, student,
+                                                                 monkeypatch):
+    """Spending quota to re-decide something a stated rule already settled,
+    and risking a worse answer for it."""
+    policy(student)
+    item(student, "Midterm_Total", mapped="Midterm", source="name")
+
+    calls = []
+    assert propose(monkeypatch, student, {"map": []}, calls=calls) == (0, 0, 0)
+    assert calls == []
+
+
+def test_a_course_with_no_components_is_not_put_to_a_model(client, student,
+                                                           monkeypatch):
+    """There is no list for it to choose from, so the call could only invent
+    one."""
+    item(student, "Mid_MCQ")
+
+    calls = []
+    assert propose(monkeypatch, student, {"map": []}, calls=calls) == (0, 0, 0)
+    assert calls == []
+
+
+# --------------------------------------------------------------------------
+# what a later sync may undo
+# --------------------------------------------------------------------------
+
+def _resync(client, course="SYSC2310", items=()):
+    token = client.post("/api/sync/extension-key").get_json()["token"]
+    return client.post("/api/sync/grades", json={
+        "course": course,
+        "definitions": [{"Id": i + 1, "Name": name, "CategoryId": 0,
+                         "GradeType": "Numeric", "MaxPoints": 10.0, "Weight": None,
+                         "IsBonus": False,
+                         "ExcludeFromFinalGradeCalculation": False,
+                         "AssociatedTool": None}
+                        for i, name in enumerate(items)],
+        "values": [{"GradeObjectIdentifier": i + 1, "PointsNumerator": 8.0,
+                    "PointsDenominator": 10.0, "DisplayedGrade": "8 / 10",
+                    "Comments": {"Text": "", "Html": ""}, "ReleasedDate": None,
+                    "LastModified": "2026-11-02T18:30:00.000Z"}
+                   for i, name in enumerate(items)],
+        "categories": [],
+    }, headers={"Authorization": "Bearer " + token})
+
+
+def test_a_model_mapping_survives_the_next_sync(client, student, monkeypatch):
+    """The string tiers run again on every sync and would answer "none" again,
+    so without this the model's answer is wiped and re-bought every half
+    hour."""
+    policy(student)
+    item(student, "Mid_MCQ", uid="bs:1")
+    propose(monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
+
+    assert _resync(client, items=["Mid_MCQ"]).status_code == 200
+    stored = row(student, "bs:1")
+    assert stored.mapped_to == "Midterm"
+    assert stored.map_source == "model"
+
+
+def test_a_proposal_for_a_component_that_has_gone_is_decided_again(client, student,
+                                                                   monkeypatch):
+    """A re-analysed outline can rename or drop a component. A proposal left
+    pointing at one that no longer exists is worse than none, because the
+    string tiers now have a different answer and would never get to give it."""
+    import json
+    policy(student)
+    item(student, "Mid_MCQ", uid="bs:1")
+    propose(monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
+
+    replacement = [{"name": "Mid_MCQ", "weight": 40, "category": "exam"},
+                   {"name": "Final Exam", "weight": 60, "category": "exam"}]
+    with nexora.app.app_context():
+        profile = nexora.CourseOutlineProfile.query.filter_by(
+            user_id=student, course_full="SYSC2310").first()
+        profile.grading_json = json.dumps({"components": replacement,
+                                           "input_components": replacement,
+                                           "pass_mark": 50, "confirmed": True})
+        old = nexora.GradeEntry.query.filter_by(user_id=student,
+                                                course_full="SYSC2310",
+                                                name="Midterm").first()
+        old.name = "Mid_MCQ"
+        nexora.db.session.commit()
+
+    assert _resync(client, items=["Mid_MCQ"]).status_code == 200
+    stored = row(student, "bs:1")
+    assert stored.map_source == "name", "the string tiers never got to re-decide"
+    assert stored.mapped_to == "Mid_MCQ"
+
+
+def test_a_student_mapping_outranks_everything(client, student, monkeypatch):
+    policy(student)
+    uid = item(student, "Mid_MCQ", uid="bs:1", mapped="Final Exam", source="student")
+
+    calls = []
+    propose(monkeypatch, student, {"map": []}, calls=calls)
+    assert calls == []
+    assert _resync(client, items=["Mid_MCQ"]).status_code == 200
+    stored = row(student, uid)
+    assert stored.mapped_to == "Final Exam"
+    assert stored.map_source == "student"
+
+
+# --------------------------------------------------------------------------
+# the route
+# --------------------------------------------------------------------------
+
+def test_the_panel_carries_the_proposal_and_whether_anything_is_left_to_ask(
+        client, student, monkeypatch):
+    """The page needs both: `suggested` is what it renders beside the item, and
+    `unasked` is what decides whether it asks at all -- without the second, a
+    course whose one stray item is a safety quiz spends a Gemini call every
+    time its grades are opened."""
+    policy(student)
+    item(student, "PA Quiz 1", uid="bs:1")
+    panel = client.get("/api/course/SYSC2310/synced-grades").get_json()
+    row_one = next(x for x in panel["items"] if x["item_uid"] == "bs:1")
+    assert row_one["unasked"] is True and row_one["suggested"] == ""
+
+    propose(monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": False}]})
+    panel = client.get("/api/course/SYSC2310/synced-grades").get_json()
+    row_one = next(x for x in panel["items"] if x["item_uid"] == "bs:1")
+    assert row_one["unasked"] is False
+    assert row_one["suggested"] == "Midterm"
+    assert row_one["mapped_to"] == "", "a proposal is not a mapping"
+
+
+def test_the_route_needs_an_account(client):
+    assert client.post("/api/course/SYSC2310/synced-grades/propose").status_code in (
+        302, 401)
+
+
+def test_a_prefetch_cannot_spend_the_quota(client, student):
+    """POST, not GET: it reaches Gemini and it writes."""
+    assert client.get("/api/course/SYSC2310/synced-grades/propose").status_code == 405
+
+
+def test_the_route_is_rate_limited_like_every_other_ai_route():
+    """CLAUDE.md's rule is that the question is not "does this call Gemini" but
+    "can anything it calls reach Gemini". The limit is on THIS route rather
+    than on the sync because a first sync imports every course a student has
+    ever taken, and a model call per course would spend the whole free key on
+    the one path that must not be slow."""
+    import inspect
+    import re
+
+    source = inspect.getsource(nexora)
+
+    def decorators(name):
+        before = source[:source.index(f"\ndef {name}(")]
+        return re.findall(r"^@(\S+)", before.rsplit("\n\n", 1)[-1], re.M)
+
+    assert "ai_limit" in decorators("propose_synced_grade_mapping")
+    assert "login_required" in decorators("propose_synced_grade_mapping")
+    # and NOT on the bulk sync path, which stays deterministic
+    assert "ai_limit" not in decorators("sync_grades")
+
+
+# --------------------------------------------------------------------------
+# a stored key is not a matching key
+# --------------------------------------------------------------------------
+
+def test_improving_the_matcher_did_not_move_a_stored_calendar_id(client):
+    """`_outline_date_uid` is the only place a stem reaches the database, and
+    its whole job is to be stable: it is what stops a date the student deleted
+    from coming back on the next page load. Splitting the case boundary made
+    `_assessment_stem` better and would have changed every uid with a camelCase
+    title in it, silently un-dismissing those entries."""
+    from datetime import date
+
+    day = date(2026, 10, 30)
+    assert nexora._outline_date_uid("SYSC2310", day, "FinalExam").endswith("finalexam")
+    assert nexora._frozen_stem("FinalExam") == "finalexam"
+    # ...while the matcher reads it as the two words it is
+    assert nexora._assessment_stem("FinalExam") == "final exam"

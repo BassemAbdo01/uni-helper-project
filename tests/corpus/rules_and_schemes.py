@@ -167,6 +167,36 @@ CASES = [
         },
     },
 
+    {
+        "slug": "an_overall_minimum_can_be_settled_before_the_term_ends",
+        "title": "An overall pass mark the student can no longer miss",
+        "course": "RULE1007B",
+        "analysis": scheme(
+            [{"name": "Term Work", "weight": 60, "category": "assignment"},
+             {"name": "Final Exam", "weight": 40, "category": "exam"}],
+            pass_rules=[{"type": "overall_minimum", "minimum_percent": 50,
+                         "message": "The total course grade must be 50% or higher."}]),
+        "definitions": [
+            definition(1, "Term Work", category=0, weight=60, max_points=50.0),
+            definition(9, "Final Exam", category=0, weight=40, max_points=100.0),
+        ],
+        "values": [value(1, 50.0, 50.0)],
+        "categories": [],
+        # 60 of the course's 100 points are already earned, so a zero on the
+        # final still finishes at 60. The requirement CANNOT fail, which is a
+        # different fact from "nobody has looked" -- and this is the pair for
+        # `an_overall_minimum_is_not_answered_from_part_of_a_term` above,
+        # where the same rule with the same engine stays None because the
+        # floor is 10. Without both, "True" could be read as a rule with no
+        # data in it being reported satisfied, which is the worst thing this
+        # engine can do to someone.
+        "expect": {
+            "pass_rules": {"The total course grade must be 50% or higher.": True},
+            "official_grade": None, "official_status": "INCOMPLETE",
+            "completed_weight": 60.0,
+        },
+    },
+
     # ------------------------------------------------------- several schemes
     {
         "slug": "two_schemes_both_complete_and_the_better_one_wins",

@@ -1308,9 +1308,19 @@ class SyncedGrade(db.Model):
     posted_at = db.Column(db.DateTime, nullable=True)
     comments = db.Column(db.Text, default="")
     # The component on the student's sheet this feeds, and how that was
-    # decided: 'id' | 'name' | 'category' | 'student' | 'none' | 'skip'.
+    # decided: 'id' | 'name' | 'category' | 'student' | 'none' | 'skip', plus
+    # the three a model can leave: 'model' (it was sure, and this is applied),
+    # 'unsure' (it has a guess, in `suggested_to`, and NOTHING is applied
+    # until the student says so) and 'nofit' (it looked and nothing on the
+    # scheme fits). The last two record that the question was ASKED, which is
+    # what stops a course with one genuinely unrelated orientation quiz
+    # spending a Gemini call on every visit for the rest of term.
     mapped_to = db.Column(db.String(255), default="")
     map_source = db.Column(db.String(20), default="none")
+    # A model's proposal, never a mapping. It is shown beside the item with a
+    # yes and a no, and only the student's yes moves it to `mapped_to` -- a
+    # guess that writes itself into a grade is the one thing this must not do.
+    suggested_to = db.Column(db.String(255), default="")
     # '' | 'typed' (a hand-entered mark is in the way) | 'kept_mine' (the
     # student was asked and chose their own) | 'other_lms'
     conflict = db.Column(db.String(20), default="")
@@ -1795,6 +1805,16 @@ def ensure_schema_columns():
             "source": "VARCHAR(20) DEFAULT ''",
             "lms_uid": "VARCHAR(255) DEFAULT ''",
             "posted_at": "TIMESTAMP NULL",
+        },
+        "synced_grade": {
+            # A model's PROPOSAL for an item the string tiers could not place.
+            # `synced_grade` exists in production already, so without this
+            # line every query against it raises UndefinedColumn -- the grade
+            # calculator's own marks panel, the mapping routes, every
+            # component figure on a synced course -- while SQLite carries on
+            # locally. Verified against an old-shaped table rather than read
+            # off this rule.
+            "suggested_to": "VARCHAR(255) DEFAULT ''",
         },
         "course_outline_profile": {
             "study_brief_json": "TEXT DEFAULT ''",
@@ -7513,7 +7533,7 @@ def _outline_date_uid(course, day, title):
     rule `_import_deadlines` follows -- deleting something the LMS gave you is
     not undone by the next sync.
     """
-    return f"outline:{course}:{day.isoformat()}:{_assessment_stem(title or '')}"[:255]
+    return f"outline:{course}:{day.isoformat()}:{_frozen_stem(title or '')}"[:255]
 
 
 def _pending_outline_dates(user_id, today, zone):
@@ -8811,6 +8831,49 @@ def _item_kind(title, category=""):
     return "work"
 
 
+_CAMEL_SPLIT = (re.compile(r"(?<=[a-z0-9])(?=[A-Z])"),      # finalExam  -> final Exam
+                re.compile(r"(?<=[A-Z])(?=[A-Z][a-z])"),    # MCQTest    -> MCQ Test
+                re.compile(r"(?<=[A-Za-z])(?=\d)"))         # Assignment3 -> Assignment 3
+
+
+def _split_camel(name):
+    """"FinalExam" is two words, and a gradebook writes it as one.
+
+    Brightspace item names are typed by whoever built the grade book, and
+    `FinalExam`, `Midterm_Total` and `Assignment3` are all the same assessment
+    as the spaced version. The underscore already came out for free; the case
+    boundary did not, so MATH1104F's `FinalExam` matched no component and the
+    outline's own Final Exam was reported as not covered by the scheme.
+
+    Acronyms survive: the split is before a capital that STARTS a word, so
+    `MCQ` stays one token and `MCQTest` becomes two.
+    """
+    out = str(name or "")
+    for pattern in _CAMEL_SPLIT:
+        out = pattern.sub(" ", out)
+    return out
+
+
+def _frozen_stem(name):
+    """`_assessment_stem` as it stood before `_split_camel`, for STORED keys.
+
+    `_outline_date_uid` is the only place a stem is written to the database,
+    and its entire job is to be stable: it is what stops a date the student
+    deleted from coming back on the next page load. Improving the matcher must
+    not silently un-dismiss a calendar entry, so this one is frozen on
+    purpose. Never route a stored key through the matcher's normaliser again.
+    """
+    key = re.sub(r"[^a-z0-9]+", " ", str(name or "").lower()).strip()
+    return _stem_tail(key)
+
+
+def _stem_tail(key):
+    key = re.sub(r"\b\d+\b", " ", key)                     # "unit 2 test" -> "unit test"
+    key = re.sub(r"\b([ivx]{1,4})\b", " ", key)            # "midterm II"  -> "midterm"
+    words = [re.sub(r"e?s$", "", w) if len(w) > 3 else w for w in key.split()]
+    return " ".join(w for w in words if w)
+
+
 def _assessment_stem(name):
     """A key that matches a numbered instance to its group.
 
@@ -8819,11 +8882,7 @@ def _assessment_stem(name):
     directions -- neither string contains the other -- so the number and the
     plural come off before comparing.
     """
-    key = re.sub(r"[^a-z0-9]+", " ", str(name or "").lower()).strip()
-    key = re.sub(r"\b\d+\b", " ", key)                 # "unit 2 test" -> "unit test"
-    key = re.sub(r"\b([ivx]{1,4})\b", " ", key)         # "midterm II"  -> "midterm"
-    words = [re.sub(r"e?s$", "", w) if len(w) > 3 else w for w in key.split()]
-    return " ".join(w for w in words if w)
+    return _stem_tail(re.sub(r"[^a-z0-9]+", " ", _split_camel(name).lower()).strip())
 
 
 def _stems_match(left, right):
@@ -8871,8 +8930,100 @@ def _same_token(left, right):
             and longer[-1] == shorter[-1])
 
 
+_AGGREGATE_WORDS = ("total", "totals", "overall", "cumulative", "combined",
+                    "aggregate", "sum", "final grade", "course grade")
+
+
+def _drop_aggregate_word(stem):
+    """"Midterm_Total" names the midterm, not a component called Total.
+
+    A grade book publishes an assessment that arrived in pieces as the pieces
+    plus a roll-up: SYSC2310 has `Mid_MCQ`, `Mid_Last_Question` and
+    `Midterm_Total`. The outline calls that one thing "Midterm", so the
+    roll-up has a word the component does not, and `_stems_match` is a prefix
+    test -- "midterm total" against "midterm exam" agrees on the first token
+    and disagrees on the second, which is a refusal.
+
+    Dropping a trailing aggregate word is safe here because it only ever
+    decides WHICH component the item feeds. Whether the roll-up is then used
+    as the total, with its parts left out of the sum, is
+    `_split_total_from_parts`' decision and is made on arithmetic rather than
+    on this word -- three ordinary labs are indistinguishable from a total and
+    its parts by name alone.
+    """
+    words = str(stem or "").split()
+    while len(words) > 1 and words[-1] in _AGGREGATE_WORDS:
+        words.pop()
+    return " ".join(words)
+
+
+def _instance_head(name):
+    """The family a NUMBERED item belongs to, or "" when it names no series.
+
+    "Lab 1 Assignment" is one of the labs; "Lab Introduction Quiz" is not, and
+    nothing about the words can tell them apart -- both begin with "lab" and
+    both carry a word after it. **The number is the difference**, and it is
+    the only honest signal: a grade book numbers the instances of a group and
+    does not number the one-off that happens to sit beside them.
+
+    So the head is whatever stands BEFORE the first number, stemmed. The FIRST
+    one, because "Assignment 6 (Midterm 2 Practice)" is the sixth assignment
+    and not the second midterm.
+    """
+    words = re.sub(r"[^a-z0-9]+", " ", _split_camel(name).lower()).split()
+    head = []
+    for word in words:
+        if word.isdigit() or re.fullmatch(r"[ivx]{1,4}", word):
+            return _stem_tail(" ".join(head))
+        head.append(word)
+    return ""
+
+
+def _belongs_to_family(item_name, component_name):
+    """Whether a numbered item is an instance of this component's family.
+
+    The head has to sit at one END of the component's name, never inside it.
+    Both ends are real: a grade book names the instance after the group
+    ("Lab 1 Assignment" under "Lab Reports"), and an outline names the group
+    more fully than the grade book does ("Assignment 1" under "Mastering
+    Engineering Assignments"), which is ECOR1034B.
+
+    **Anywhere-inside is the bug this is one step away from.** "lab" sits in
+    the middle of "pre lab quizzes", so a run-anywhere test would answer a
+    Pre-lab Quiz component with Lab 1's mark -- the mirror image of the
+    substring test that once reported a lab requirement satisfied for a
+    student with no lab marks at all.
+    """
+    head = _instance_head(item_name)
+    if not head:
+        return False
+    other = _assessment_stem(component_name)
+    if not other:
+        return False
+    a, b = head.split(), other.split()
+    if len(a) > len(b):
+        return False
+    return (all(_same_token(x, y) for x, y in zip(a, b))
+            or all(_same_token(x, y) for x, y in zip(a, b[len(b) - len(a):])))
+
+
 def _match_assessment(title, table):
-    """Find the entry in `table` that this piece of work belongs to."""
+    """Find the entry in `table` that this piece of work belongs to.
+
+    Three tries, strongest first, and the ORDER is the whole safety argument:
+    a name that matches outright is never reinterpreted, and the looser rules
+    only ever see what the stricter ones refused.
+
+      1. the stems name the same assessment (`_stems_match`)
+      2. the same, with a trailing aggregate word off the item
+         ("Midterm_Total" -> the Midterm)
+      3. the item is a numbered instance of the component's family
+         ("Lab 1 Assignment" -> Lab Reports)
+
+    Nothing here is a guess at MEANING -- every tier is a string rule with a
+    stated reason. An item that survives all three is left unmapped and said
+    out loud, because inventing a home for it is how "Labs 16/16" happened.
+    """
     if not table:
         return None
     if title in table:
@@ -8884,12 +9035,23 @@ def _match_assessment(title, table):
     # an item the more specific one is the better answer, and leaving it to
     # whichever order the dict happens to have is the `_newest_offering_per_
     # code` bug one screen over.
-    for name, value in sorted(table.items(), key=lambda kv: -len(str(kv[0]))):
+    ordered = sorted(table.items(), key=lambda kv: -len(str(kv[0])))
+    for name, value in ordered:
         other = _assessment_stem(name)
         if GRADE_RULES_LEGACY:
             if other and (other == stem or other in stem or stem in other):
                 return value
         elif _stems_match(stem, other):
+            return value
+    if GRADE_RULES_LEGACY:
+        return None
+    rolled = _drop_aggregate_word(stem)
+    if rolled and rolled != stem:
+        for name, value in ordered:
+            if _stems_match(rolled, _assessment_stem(name)):
+                return value
+    for name, value in ordered:
+        if _belongs_to_family(title, name):
             return value
     return None
 
@@ -11758,6 +11920,11 @@ def _uncovered_gradebook_items(user_id,course):
 
     An item the student has already DECLINED is not listed again: they were
     asked, and `_STUDENT_DECIDED_MAP` is what makes an answer stick.
+
+    A row carries `suggested` where a model has proposed a home for it and
+    was NOT sure. It is still uncovered -- nothing has been applied -- but the
+    student is answering a question rather than filling a blank, and
+    `unasked` tells the page whether there is anything left to ask about.
     """
     out=[]
     for row in SyncedGrade.query.filter_by(user_id=user_id,course_full=course).all():
@@ -11769,7 +11936,9 @@ def _uncovered_gradebook_items(user_id,course):
             percent=round(float(row.points)/float(row.max_points)*100,2)
         out.append({"name":row.name,"item_uid":row.item_uid,"percent":percent,
                     "points":row.points,"max_points":row.max_points,
-                    "displayed":row.displayed,"category_name":row.category_name})
+                    "displayed":row.displayed,"category_name":row.category_name,
+                    "suggested":row.suggested_to or "",
+                    "unasked":row.map_source not in _MODEL_DECIDED_MAP})
     return sorted(out,key=lambda x:str(x["name"]).lower())
 
 
@@ -13600,6 +13769,83 @@ def _outline_analysis_target(user_id, course, source_uid='', auto=False):
                                "source_title": row.title or "", "source_guessed": guessed,
                                "answer": "Reading the course outline from Brightspace…"}, 409)
     return row, guessed, None
+
+
+_MAP_PROPOSE_MAX = 25
+
+
+def _model_maps_gradebook_items(items, components, course):
+    """Ask a fast model where the leftover grade items belong.
+
+    Returns `{item_uid: (component_name, sure)}`, and only the items the model
+    actually placed. Everything else -- no key, a 429, a shrug, an index out
+    of range -- comes back absent, so a self-hosted install with no Gemini key
+    behaves exactly as this did before the tier existed.
+
+    **The model may only ever choose from the list the SERVER built.** It is
+    handed numbered components and answers with a NUMBER, the
+    `_model_confirms_the_outline` and `_resolve_known_course` rule: a
+    component it invents has nothing to travel on, and a mark filed under a
+    component the scheme does not have is a mark nothing can read.
+
+    **`sure` is the whole point, and it never writes anything by itself.**
+    This is reached only for items three string rules have already refused, so
+    the model is reasoning about names like `Mid_MCQ` against a component
+    called `Midterm` -- right far more often than not, and not something to
+    put a grade on unasked. `sure` is the caller's licence to APPLY; anything
+    else is a proposal with a yes and a no beside it.
+    """
+    pairs = [(uid, name) for uid, name in (items or []) if str(name or "").strip()]
+    pairs = pairs[:_MAP_PROPOSE_MAX]
+    names = [str(c or "").strip() for c in (components or []) if str(c or "").strip()]
+    if not pairs or not names:
+        return {}
+    listing = "\n".join("[%d] %s" % (i + 1, n) for i, n in enumerate(names))
+    asked = "\n".join("(%d) %s" % (i + 1, n) for i, (_uid, n) in enumerate(pairs))
+    system = ("You match grade book items to the assessments a course outline "
+              "states, for the course %s. The outline's assessments are "
+              "numbered below. For each item, answer with the NUMBER of the "
+              "assessment it is part of, or 0 if none of them is. Reply "
+              '{\"map\":[{\"item\":<n>,\"component\":<n or 0>,\"sure\":true|false,'
+              '\"why\":\"<a few words>\"}]}. Set \"sure\" true only when the '
+              "item is plainly a piece of that assessment -- an abbreviation "
+              "of its name, a numbered instance of it, or one of its parts. "
+              "Set it false when it is a reasonable guess you would want "
+              "checked. Use 0, not a guess, for orientation, academic "
+              "integrity, plagiarism, safety or training items, and for "
+              "anything a student would not call part of their grade."
+              % (course or "this course"))
+    user = ("The outline's assessments:\n%s\n\nGrade book items to place:\n%s"
+            % (listing, asked))
+    try:
+        reply = _gemini_json(system, user, max_tokens=900, mode="fast")
+    except Exception:                                            # noqa: BLE001
+        return {}
+    if isinstance(reply, list) and len(reply) == 1:
+        # flash-lite wraps its object in a one-element list often enough that
+        # reading it as "nothing matched" would be the commonest failure.
+        reply = reply[0]
+    rows = (reply or {}).get("map") if isinstance(reply, dict) else None
+    out = {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            which = int(row.get("item"))
+            where = int(row.get("component"))
+        except (TypeError, ValueError):
+            continue
+        if not (1 <= which <= len(pairs)):
+            continue
+        if where == 0:
+            out[pairs[which - 1][0]] = ("", True)
+            continue
+        if not (1 <= where <= len(names)):
+            # An index outside the list is refused rather than clamped: the
+            # nearest component is not a reading of anything.
+            continue
+        out[pairs[which - 1][0]] = (names[where - 1], bool(row.get("sure")))
+    return out
 
 
 _OUTLINE_CONFIRM_EXCERPT = 1200
@@ -15632,6 +15878,82 @@ def synced_grades(course_code):
     return jsonify(_synced_grade_panel(current_user.id, _normalize_course_code(course_code)))
 
 
+def _propose_grade_mappings(user_id, course):
+    """Put the leftover grade items to a model, once each.
+
+    Returns `(applied, proposed, asked)`. Only the items a model was SURE
+    about are applied; the rest are stored as proposals with a yes and a no
+    beside them, and an item nothing fits is marked so the question is never
+    put twice.
+
+    **Nothing here can reach an item the student settled, or one the string
+    tiers placed.** It reads `_uncovered_gradebook_items`, so the only rows it
+    can touch are the ones Nexora has already admitted it could not file.
+    """
+    pending = [x for x in _uncovered_gradebook_items(user_id, course) if x["unasked"]]
+    if not pending:
+        return 0, 0, 0
+    catalogue, _analysis = _component_catalogue(user_id, course)
+    names = [c["name"] for c in catalogue]
+    if not names:
+        return 0, 0, 0
+    answers = _model_maps_gradebook_items(
+        [(x["item_uid"], x["name"]) for x in pending], names, course)
+    if not answers:
+        return 0, 0, 0
+    keys = {_grade_key(n): n for n in names}
+    applied = proposed = asked = 0
+    rows = {str(r.item_uid): r for r in
+            SyncedGrade.query.filter_by(user_id=user_id, course_full=course).all()}
+    for uid, (component, sure) in answers.items():
+        row = rows.get(str(uid))
+        if row is None or row.map_source in _STUDENT_DECIDED_MAP or row.mapped_to:
+            continue
+        asked += 1
+        if not component:
+            row.map_source = "nofit"
+            row.suggested_to = ""
+            continue
+        match = keys.get(_grade_key(component))
+        if not match:
+            continue
+        if sure:
+            row.mapped_to = match[:255]
+            row.map_source = "model"
+            row.suggested_to = ""
+            applied += 1
+        else:
+            row.mapped_to = ""
+            row.map_source = "unsure"
+            row.suggested_to = match[:255]
+            proposed += 1
+    db.session.commit()
+    if applied:
+        _apply_synced_grades(user_id, course, "brightspace", release=True)
+    return applied, proposed, asked
+
+
+@app.route("/api/course/<course_code>/synced-grades/propose", methods=["POST"])
+@login_required
+@ai_limit
+def propose_synced_grade_mapping(course_code):
+    """Ask a model about the items three string rules could not place.
+
+    `ai_limit` because this reaches Gemini, and it is on THIS route rather
+    than on the sync for the reason `/api/sync/auto` splits asking from
+    doing: a first sync imports every course a student has ever taken, and a
+    model call per course would spend the whole free key on the one path that
+    must not be slow. Here the student is present, there is one course on
+    screen, and a proposal they have to answer is worth the wait.
+
+    POST, not GET: it spends quota and writes, so a prefetch must not do it.
+    """
+    course = _normalize_course_code(course_code)
+    applied, proposed, asked = _propose_grade_mappings(current_user.id, course)
+    return jsonify({"ok": True, "applied": applied, "proposed": proposed,
+                    "asked": asked, **_synced_grade_panel(current_user.id, course)})
+
+
 @app.route("/api/course/<course_code>/synced-grades/map", methods=["POST"])
 @login_required
 def map_synced_grade(course_code):
@@ -16213,6 +16535,31 @@ _SYNCED_GRADE_MAX = 600
 # same question again on the next sync. The `sync_state='dismissed'` rule: a
 # decision the student made must not be undone by the next import.
 _STUDENT_DECIDED_MAP = ("student", "skip")
+# What a MODEL left behind, which is a different fact and must not be folded
+# in: a student's answer is final, while a model's is preserved only for as
+# long as the component it named is still on the scheme. These are kept across
+# a sync because re-deciding them would re-ask the model every half hour, and
+# because 'unsure' and 'nofit' are the record that the question was put at all.
+_MODEL_DECIDED_MAP = ("model", "unsure", "nofit")
+
+
+def _map_survives_a_sync(stored, component_keys):
+    """Whether this item's mapping is left alone by the sync that follows.
+
+    The student's is, always. A model's is while the component it named still
+    exists -- a re-analysed outline can rename or drop a component, and a
+    proposal pointing at one that has gone is worse than no proposal, because
+    the deterministic tiers would now have a different answer and never get
+    to give it.
+    """
+    source = str(getattr(stored, "map_source", "") or "")
+    if source in _STUDENT_DECIDED_MAP:
+        return True
+    if source not in _MODEL_DECIDED_MAP:
+        return False
+    named = (str(getattr(stored, "mapped_to", "") or "")
+             or str(getattr(stored, "suggested_to", "") or ""))
+    return not named or _grade_key(named) in component_keys
 
 # A grade item whose type is not a number. `PassFail` has points and a
 # percentage of it is meaningless; `Text` has no points at all. Measured:
@@ -16596,6 +16943,7 @@ def _import_grades(user, course, origin, rows):
     if not rows:
         return counts
     catalogue, _analysis = _component_catalogue(user.id, course)
+    component_keys = {_grade_key(c["name"]) for c in catalogue}
     tool_index = _tool_item_index(user.id, course)
     existing = {str(r.item_uid): r
                 for r in SyncedGrade.query.filter_by(user_id=user.id, course_full=course).all()}
@@ -16630,9 +16978,10 @@ def _import_grades(user, course, origin, rows):
         stored.posted_at = row.get("posted_at") or stored.posted_at
         stored.comments = str(row.get("comments") or "")[:1000]
         stored.seen_at = datetime.utcnow()
-        if stored.map_source not in _STUDENT_DECIDED_MAP:
+        if not _map_survives_a_sync(stored, component_keys):
             mapped, how, task_uid = _map_grade_item(row, catalogue, tool_index)
             stored.mapped_to = mapped[:255]
+            stored.suggested_to = ""
             stored.map_source = how
             stored.task_uid = (task_uid or stored.task_uid or "")[:255]
         elif row.get("tool_item_id") and not stored.task_uid:
@@ -17263,6 +17612,14 @@ def _synced_grade_panel(user_id, course):
                 and str(row.displayed or "").strip())),
             "mapped_to": row.mapped_to or "",
             "map_source": row.map_source or "none",
+            # A model's proposal, and whether anything has ever been asked
+            # about this item. `suggested` is NOT a mapping -- the figure does
+            # not move until the student presses yes -- and `unasked` is how
+            # the page knows whether there is a question left to put at all,
+            # so a course whose one stray item is a safety quiz stops costing
+            # a Gemini call on every visit.
+            "suggested": row.suggested_to or "",
+            "unasked": (row.map_source or "none") not in _MODEL_DECIDED_MAP,
             "conflict": row.conflict or "",
             "is_bonus": bool(row.is_bonus),
             "excluded": bool(row.excluded),

@@ -1664,6 +1664,18 @@ room already learned -- and `app.test_client()` used as a context manager
 keeps the last request's context alive, so `_today_for_request()` answers
 correctly from the test body.
 
+**And an anchored fixture can still expire, if the anchor leaves no room.**
+`test_timezone_repair` was fixed once by anchoring every date to
+`date.today()`, and failed again on 2026-12-04 -- because `_SHIFT` is computed
+at IMPORT and the calendar measures at REQUEST, so a fourteen-minute suite
+that starts before midnight and reaches this file after it dates the fixture a
+day further back than the shift assumed. Its oldest entry sat exactly on the
+`dleft < -7` cliff, so one day was enough. The anchor moved from 13 October to
+the 9th, which is four days of headroom, and the diagnosis was confirmed
+rather than assumed: the old anchor with one day of drift reproduces exactly
+those two failures, and the new one survives two. **`date.today()` in a
+fixture is still a measurement -- of which day the suite was imported on.**
+
 An expected value derived from the same inputs the code gets is better than
 one written down, every time.
 
@@ -3191,8 +3203,12 @@ of them.
   name question, but the deadline's title is usually cleaner than the grade
   item's, and the task is what Phase C will name.
 - **name** -- `_assessment_stem`, reused rather than given a second opinion.
+  Three tries inside this one tier; see "Which component a grade item's NAME
+  says it belongs to" below, which is where most courses are decided.
 - **category** -- the Brightspace category, which is how "Labs 6%" meets Lab 1
   through Lab 12.
+- **a model**, for what the string rules refused, and only applied where it
+  was sure -- see "A model proposes the rest" below.
 - **the student**, once. `_STUDENT_DECIDED_MAP` is what the sync leaves alone,
   and it includes "not part of my scheme": the first version preserved only a
   component they picked, so declining an item was undone by the very next sync
@@ -3291,6 +3307,151 @@ excludes from its own calculation is not averaged in, because that one is a
 boolean rather than a number and so does not rest on the arithmetic that is
 often broken -- but a student who maps it by hand outranks that, since the
 outline decides what counts and they have read it.
+
+### Which component a grade item's NAME says it belongs to
+
+Four tiers decide where a mark goes -- id, name, category, the student -- and
+the NAME tier is the one that carries most courses, because only half of all
+items carry a tool id and most categories are unweighted. One shadow run
+against real courses showed it refusing marks it should have taken: the
+figures were right and the mapping was not.
+
+| Reported as "not covered" | The outline states | What the name tier could not see |
+|---|---|---|
+| `FinalExam` (MATH1104F) | Final Exam | the case boundary |
+| `Midterm_Total` (SYSC2310) | a Midterm | the roll-up's own extra word |
+| `Lab 1 Assignment` (BIOL1103) | labs | a word AFTER the family |
+| `Assignment 1`..`12` (ECOR1034B) | assignments | words BEFORE the family |
+| `Mid_MCQ`, `PA Quiz 1` | a Midterm, Tutorial Practices | nothing a string rule can see |
+
+**The report's own wording sent the first diagnosis the wrong way.** It said
+"now flagged as not covered", which is a claim about a CHANGE that
+`shadow_grades.py` never checked -- and neither engine re-maps, because
+`mapped_to` is written at sync time. So mapping gaps weeks old read as a
+regression the new engine had introduced. It says "under EITHER engine" now,
+and the diff is computed rather than asserted.
+
+**The second diagnosis was wrong too, and probing is what caught it.**
+`Lab 1 Assignment` against a component called `Labs` already matched, and so
+did `Assignment 1` against `Assignments` -- so if those were the component
+names the name tier was fine and the bug was elsewhere. What settles it is
+that `Lab Introduction Quiz` *also* matches `Labs`, and the report lists it as
+NOT covered: the component cannot be called Labs. Measure before diagnosing,
+and a pair of names is a measurement.
+
+`_match_assessment` is three tries, strongest first, and the order is the
+whole safety argument -- a name that matches outright is never reinterpreted,
+and each looser rule only sees what the stricter ones refused:
+
+- **`_split_camel`, inside `_assessment_stem`.** `FinalExam` is two words.
+  Acronyms survive, because the split is before a capital that STARTS a word:
+  `MCQ` stays one token and `MCQTest` becomes two.
+- **`_drop_aggregate_word`.** A trailing `total`/`overall`/`combined` comes
+  off, so `Midterm_Total` reaches a component called `Midterm Exam` -- a
+  prefix test agrees on the first token and refuses on the second. Safe
+  because it only decides WHICH component; whether the roll-up is then used
+  as the total with its parts left out is `_split_total_from_parts`, which
+  decides on arithmetic, since three ordinary labs are indistinguishable from
+  a total and its parts by name.
+- **`_belongs_to_family`.** A NUMBERED item joins the family its number
+  belongs to.
+
+**The number is the entire discriminator, and nothing else could be.**
+`Lab 1 Assignment` is a lab and `Lab Introduction Quiz` is not; both begin
+with the same word and both carry a word after it. A grade book numbers the
+instances of a group and does not number the one-off sitting beside them, so
+`_instance_head` is whatever stands before the FIRST number -- the first,
+because "Assignment 6 (Midterm 2 Practice)" is the sixth assignment and not
+the second midterm.
+
+**The head must sit at one END of the component's name, never inside it.**
+Both ends are real -- the grade book names the instance after the group
+(`Lab 1 Assignment` under `Lab Reports`) and an outline names the group more
+fully than the grade book does (`Assignment 1` under `Mastering Engineering
+Assignments`). Anywhere-inside is one step away and is the bug this whole
+area exists to prevent: "lab" sits in the middle of "pre lab quizzes", the
+longer component name is tried first, and every lab would be filed under the
+quizzes -- the `Labs 16/16` report facing the other way, and worse, because
+the labs here were 100% and the quiz was 20%.
+
+`_frozen_stem` exists because of this. `_outline_date_uid` is the only place
+a stem reaches the database and its whole job is stability: it is what stops a
+date the student deleted from coming back on the next page load. Improving the
+matcher would have changed every uid with a camelCase title in it and silently
+un-dismissed those entries, so the STORED key is frozen at the pre-split
+behaviour. Never route a stored key through the matcher's normaliser again.
+
+### A model proposes the rest, and only the student's yes applies it
+
+`_model_maps_gradebook_items` / `_propose_grade_mappings` /
+`POST /api/course/<code>/synced-grades/propose`. `Mid_MCQ` is the midterm and
+`PA Quiz 1` is Tutorial Practices, and no string rule can know either without
+also reaching things it must not reach -- "mid" is a prefix of "midterm" the
+way "lab" is a prefix of "label", which is the match this file already refuses
+by name.
+
+So it is asked of a fast model, and **the model may only ever choose from the
+list the SERVER built**: numbered components in, a NUMBER back, the
+`_model_confirms_the_outline` and `_resolve_known_course` rule. A component it
+invents has nothing to travel on, an index outside the range is refused rather
+than clamped -- the nearest component is not a reading of anything -- and every
+way the call can fail leaves the item exactly as the string tiers left it, so
+a self-hosted install with no key behaves as before.
+
+**`sure` is the licence to APPLY, and it is the whole feature.** This is only
+reached for items three stated rules have already refused, so the model is
+reasoning rather than matching. Sure means the mapping is written; anything
+less is stored in `suggested_to` and rendered with a sentence and a **Yes**
+button, and the component's figure does not move until that is pressed.
+`mapped_to` and `suggested_to` are two columns because they are two facts --
+the `_evaluate_pass_rules` split, where "this is where it goes" and "this is
+where it might go" must not share an answer.
+
+**The select is not pre-selected to the proposal.** A prefilled value is sent
+on every run, which would make a guess nobody read into a choice the student
+made -- the what-if panel's blank "out of" lesson.
+
+**Asked once, whatever the answer.** `nofit` records that a model looked and
+nothing on the scheme fit, so a course whose one stray item is a safety
+training quiz stops costing a Gemini call every time its grades are opened.
+`unasked` on the panel is what the page tests before asking at all -- the
+`/api/sync/auto` split, where the flag decides whether to ask and the endpoint
+decides whether to do.
+
+**`ai_limit` is on the propose route and deliberately NOT on the sync.**
+CLAUDE.md's rule is that the question is not "does this call Gemini" but "can
+anything it calls reach Gemini", so putting the model inside `_import_grades`
+would have made `/api/sync/grades` an AI route -- and a first sync imports
+every course a student has ever taken, so that is a model call per course on
+the one path that must not be slow. On the propose route the student is
+present, there is one course on screen, and a proposal they have to answer is
+worth the wait.
+
+**A model's answer survives a sync; a student's survives everything.**
+`_map_survives_a_sync` keeps `model`, `unsure` and `nofit` across the next
+import, because the string tiers would answer "none" again and wipe an answer
+that had just been bought. But only while the component it named still exists:
+a re-analysed outline can rename or drop one, and a proposal pointing at a
+component that has gone is worse than none, since the string tiers now have a
+different answer and would never get to give it. `_MODEL_DECIDED_MAP` is
+separate from `_STUDENT_DECIDED_MAP` for exactly that reason -- the student's
+answer is final and a model's is provisional.
+
+Measured live against the real key on a seeded SYSC2310: the four string tiers
+placed `Lab 1/2 Assignment`, `Midterm_Total` and `FinalExam`; the model placed
+`Mid_MCQ` and `Mid_Last_Question` on the Midterm and `PA Quiz 1`-`5` on
+Tutorial Practices; the plagiarism quiz and the safety-training quiz came back
+`nofit`. The midterm then read **48/60, 80%** -- the total, with its parts not
+added to it.
+
+`tests/corpus/item_naming.py` holds every reported shape plus the two
+counter-cases, and all five rules were confirmed load-bearing by disabling
+each in turn and watching exactly its own case go red. Two of those cases
+passed either way at first: one leaned on a category called "Final" that
+matched "Final Exam" without the case split, and three others seeded
+`item_uid` in a shape the sync never produces, so the sync tests were
+asserting that an untouched row was untouched. A case that passes either way
+pins nothing.
 
 ### A weight is never a max score, anywhere
 

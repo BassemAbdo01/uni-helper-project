@@ -36,6 +36,7 @@ mark from the raw `SyncedGrade` rows under the flag being measured, which is
 what the next real sync would write.
 """
 import argparse
+import json
 import os
 import sys
 
@@ -100,6 +101,44 @@ def _restate(nexora, user_id, course, legacy):
     return nexora._compute_official_result(user_id, course)
 
 
+def _skip_reason(nexora, user_id, course, err_a, err_b):
+    """Why this course has no result, in the terms a student would meet.
+
+    `_compute_official_result` already says: it refuses a policy nobody
+    confirmed, and a scheme it cannot read. What it does not say is which of
+    those it is, so the facts behind the refusal are read back off the policy
+    rather than guessed at from the message.
+    """
+    said = str(err_b or err_a or "").strip()
+    facts = []
+    profile = nexora.CourseOutlineProfile.query.filter_by(
+        user_id=user_id, course_full=course).first()
+    analysis = {}
+    if profile:
+        try:
+            analysis = json.loads(profile.grading_json or "{}")
+        except (ValueError, TypeError):
+            facts.append("the saved policy is not readable JSON")
+    if not profile:
+        facts.append("no saved policy at all")
+    elif analysis.get("confirmed") is False:
+        facts.append("the policy has never been confirmed by the student")
+    components = nexora._scheme_component_names(analysis) if analysis else []
+    if analysis and not components:
+        facts.append("the policy states no components")
+    marked = nexora.GradeEntry.query.filter_by(user_id=user_id,
+                                               course_full=course).all()
+    if components and not any(r.score is not None for r in marked):
+        facts.append("no mark has been entered or synced (%d component rows)"
+                     % len(marked))
+    weight = sum(float(c.get("weight") or 0) for c in
+                 (analysis.get("input_components") or analysis.get("components") or [])
+                 if isinstance(c, dict))
+    if components and not 95 <= weight <= 105:
+        facts.append("the component weights total %g, not ~100" % weight)
+    return "%s%s" % (said or "no result", (" -- " + "; ".join(facts)) if facts else "")
+
+
 def _why(legacy, fresh):
     """What the two engines disagreed about, in the student's terms."""
     reasons = []
@@ -127,10 +166,24 @@ def _why(legacy, fresh):
         if was != rule.get("passed"):
             reasons.append("rule %r: %s -> %s"
                            % (str(rule.get("message"))[:70], was, rule.get("passed")))
-    flagged = [x["name"] for x in (fresh.get("uncovered_items") or [])]
-    if flagged:
-        reasons.append("now flagged as not covered by the outline: %s"
-                       % ", ".join(sorted(flagged)))
+    # **Say which engine flagged it.** The first version printed this list as
+    # "now flagged as not covered", which is a claim about a CHANGE that was
+    # never checked -- and neither engine re-maps, because `mapped_to` is
+    # written at sync time. So a mapping gap that had been there for weeks
+    # read as a regression the new engine had introduced, and the fix for it
+    # was nearly built against the wrong diagnosis.
+    was = {x["name"] for x in (legacy.get("uncovered_items") or [])}
+    now = {x["name"] for x in (fresh.get("uncovered_items") or [])}
+    if now & was:
+        reasons.append("not covered by the outline under EITHER engine "
+                       "(a mapping gap, not a change): %s"
+                       % ", ".join(sorted(now & was)))
+    if now - was:
+        reasons.append("newly flagged as not covered: %s"
+                       % ", ".join(sorted(now - was)))
+    if was - now:
+        reasons.append("no longer flagged as not covered: %s"
+                       % ", ".join(sorted(was - now)))
     return reasons
 
 
@@ -163,7 +216,12 @@ def main():
 
         changed = []
         same = 0
-        skipped = 0
+        # **Why, not how many.** This was a bare counter, so the report said
+        # "10 could not be computed by either engine" and named none of them --
+        # and a course Nexora cannot compute is exactly the course a student
+        # opens to find out where they stand. The reason is already in hand:
+        # `_compute_official_result` returns it as its second value.
+        skipped = []
         for index, (user_id, course) in enumerate(pairs):
             if args.limit and index >= args.limit:
                 break
@@ -174,13 +232,15 @@ def main():
                 nexora.db.session.rollback()
             except Exception as exc:                      # noqa: BLE001
                 nexora.db.session.rollback()
-                skipped += 1
+                skipped.append((user_id, course, "raised %s: %s"
+                                % (type(exc).__name__, exc)))
                 print("  ! %s (user %s): %s" % (course, user_id, exc))
                 continue
             finally:
                 nexora.GRADE_RULES_LEGACY = False
             if err_a or err_b or not legacy or not fresh:
-                skipped += 1
+                skipped.append((user_id, course, _skip_reason(nexora, user_id, course,
+                                                              err_a, err_b)))
                 continue
             diffs = [(k, legacy.get(k), fresh.get(k)) for k in KEYS
                      if legacy.get(k) != fresh.get(k)]
@@ -193,18 +253,28 @@ def main():
 
         lines = ["# Grade engine shadow run", "",
                  "%d course policies, %d unchanged, %d changed, %d could not be "
-                 "computed by either engine." % (len(pairs), same, len(changed), skipped),
+                 "computed by either engine." % (len(pairs), same, len(changed),
+                                                 len(skipped)),
                  "",
                  "A changed figure is not automatically a changed GRADE: most of",
                  "these are a component that used to be counted as a zero and is",
                  "now pending, which moves the standing and leaves the final",
-                 "grade undecided until the work is marked.", ""]
+                 "grade undecided until the work is marked.",
+                 "",
+                 "An item listed as not covered under EITHER engine is a MAPPING",
+                 "gap, not something this change caused: the mapping is written",
+                 "at sync time and neither engine re-runs it here.", ""]
         for entry in changed:
             lines.append("## %s (user %s)" % (entry["course"], entry["user_id"]))
             for key, was, now in entry["diffs"]:
                 lines.append("- **%s**: %s -> %s" % (key, was, now))
             for reason in entry["reasons"]:
                 lines.append("  - %s" % reason)
+            lines.append("")
+        if skipped:
+            lines += ["## Neither engine could compute these", ""]
+            for user_id, course, reason in skipped:
+                lines.append("- **%s** (user %s): %s" % (course, user_id, reason))
             lines.append("")
         report = "\n".join(lines)
         if args.out:

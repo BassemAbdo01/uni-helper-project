@@ -173,7 +173,14 @@ def test_canvas_states_its_own_zone_and_that_is_used():
 # and hard-coding it made them expire.
 from conftest import utc_wall_clock  # noqa: E402
 
-_ANCHOR = date(2026, 10, 13)
+# The anchor sets how far into the past the earliest fixture lands, and it has
+# to leave ROOM. At 13 October the oldest entry sat exactly on the `dleft < -7`
+# cliff, so a suite that starts before midnight and reaches this file after it
+# dates the fixture a day further back than `_SHIFT` -- computed once at import
+# -- assumed, and the entry stops being rendered. That is how this file failed
+# on a 14-minute run at 2026-12-04/05: `_SHIFT` is itself a measurement, of
+# which day the suite was imported on. Four days of headroom absorbs it.
+_ANCHOR = date(2026, 10, 9)
 _SHIFT = (date.today() - _ANCHOR).days
 
 

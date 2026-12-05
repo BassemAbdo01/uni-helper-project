@@ -204,6 +204,15 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
    mark ran straight onto the end of the name: "Lecture Attendance19/22". */
 .mapr .sub{display:block;font-size:.78rem;opacity:.65}
 .mapr select{width:auto;min-width:170px}
+/* The proposal takes a row of its own rather than a third column. The
+   sentence has to be readable and this card sits in a column that can be
+   ~250px wide while the viewport is wide enough that no media query fires --
+   `.official-status` and `.outline-required`, which both rendered one word
+   per line for exactly this reason. */
+.mapr .mapguess{flex:1 1 100%;display:flex;gap:9px;align-items:center;
+                flex-wrap:wrap;padding-left:1px}
+.mapr .mapguess .sub{display:inline;flex:1 1 200px}
+.action.tiny{padding:4px 10px;font-size:.78rem;flex:none}
 .synctable{width:100%;border-collapse:collapse;font-size:.88rem;margin-top:10px}
 .synctable td{padding:5px 8px;border-bottom:1px solid var(--line,#2a2a2a);vertical-align:top}
 .synctable td.n{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
@@ -2024,8 +2033,12 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     return node;
   }
 
+  /* The proposal call is not a save and must not say it is: it writes a
+     GUESS, which the student has still to answer. */
+  let proposing = false;
   async function syncPost(path, body) {
-    syncSay('Saving…');
+    syncSay(path === 'propose' ? 'Looking at the marks Nexora could not place…'
+                              : 'Saving…');
     try {
       const r = await fetch(`/api/course/${encodeURIComponent(course)}/synced-grades/${path}`,
                             {method:'POST', headers:{'Content-Type':'application/json'},
@@ -2108,7 +2121,8 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     /* 3. Items nothing matched. Asked once; the answer is remembered. */
     const unmapped = $('syncUnmapped');
     unmapped.replaceChildren();
-    const waiting = items.filter(x => x.map_source === 'none' && !x.display_only);
+    const waiting = items.filter(x => !x.mapped_to && x.map_source !== 'skip'
+                                      && !x.display_only);
     if (waiting.length) {
       unmapped.appendChild(el('p', 'note',
         waiting.length === 1
@@ -2145,7 +2159,34 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
                          component: pick.value === '__skip__' ? '' : pick.value});
       };
       row.append(name, pick);
+      /* A model's guess, offered rather than applied. The select is NOT
+         pre-selected to it: a prefilled value is sent on every run and would
+         make a guess nobody read into a choice the student made -- the
+         what-if panel's "out of" lesson. The yes is a button of its own. */
+      if (item.suggested) {
+        const yes = el('button', 'action tiny',
+                       `Yes — it is ${item.suggested}`);
+        yes.type = 'button';
+        yes.onclick = () => syncPost('map', {item_uid: item.item_uid,
+                                             component: item.suggested});
+        const guess = el('div', 'mapguess');
+        guess.appendChild(el('span', 'sub',
+          `Nexora thinks this is part of ${item.suggested}, but is not sure.`));
+        guess.appendChild(yes);
+        row.appendChild(guess);
+      }
       unmapped.appendChild(row);
+    }
+
+    /* Ask about anything nothing has ever been asked about -- once. The page
+       decides whether to ASK and the endpoint decides whether to DO, the
+       `/api/sync/auto` split: three open tabs all see `unasked` and the
+       server has already recorded an outcome for the first one that lands.
+       Without the flag a course whose one stray item is a safety-training
+       quiz would spend a Gemini call every time its grades were opened. */
+    if (!proposing && waiting.some(x => x.unasked)) {
+      proposing = true;
+      syncPost('propose', {}).finally(() => { proposing = false; });
     }
 
     /* 4. The whole list, folded away. It is the audit trail rather than the
