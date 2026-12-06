@@ -282,9 +282,26 @@ argument** — a name that matches outright is never reinterpreted.
 - The select is **not** pre-selected to the proposal. `nofit` records that a
   model looked, so it is asked once whatever the answer. `ai_limit` is on
   propose and deliberately NOT on sync.
+- **"Nothing fits" is never the last word about a big mark.**
+  `_item_must_be_placed` (course weight ≥ `GRADE_ITEM_MUST_PLACE_WEIGHT`, 5,
+  **or** named exam/midterm/final/test) records `unplaced` instead of `nofit`:
+  a model looked, nothing fitted, and the STUDENT is asked. Carried to every
+  screen as `must_place`; the Grades tab's `#markUnplaced` is where it is
+  shown, because `#syncedBeforeOutline` is gone once there is an outline.
+- **A component's name BURIED inside an item's is not that item's component**
+  (`_component_is_buried_in_item`) — a word in front *and* behind changes the
+  assessment, `_stems_match` refuses it, and a model saying otherwise is
+  overturning the rule, not adding evidence. Only `_outline_names_the_item`
+  licenses it. Pre-Lab Quiz → Labs.
+- **`nofit` is never permanent** — `_reopen_model_decided_mappings` clears
+  `nofit`/`unplaced`/`unsure` when an analysis replaces the scheme the model
+  was shown. Student answers are untouched.
+- **A revert suggests nothing in its place** (`audit_model_mappings.revert_row`)
+  — `suggested_to` is a one-tap Yes, so demoting a known-wrong mapping to a
+  proposal re-offers it.
 - **A model's answer survives a sync; a student's survives everything.**
-  `_map_survives_a_sync` keeps `model`, `unsure`, `nofit` — only while the
-  component named still exists. `_MODEL_DECIDED_MAP` is separate from
+  `_map_survives_a_sync` keeps `model`, `unsure`, `nofit`, `unplaced` — only
+  while the component named still exists. `_MODEL_DECIDED_MAP` is separate from
   `_STUDENT_DECIDED_MAP`, which includes "not part of my scheme".
 - **A better matcher only reaches rows synced after it** (`mapped_to` is written
   at sync time). Two roads back: `_import_grades` recomputes every unprotected
@@ -302,7 +319,8 @@ argument** — a name that matches outright is never reinterpreted.
   maxima sum, `_split_total_from_parts` declined) and "not obviously graded" —
   **word list in the script, never in `app.py`**. `--revert
   user:course:item_uid` refuses `_STUDENT_DECIDED_MAP` and non-`model` rows,
-  demotes to `unsure`+`suggested_to`, re-applies with `release=True`.
+  takes the mapping OFF leaving `unplaced`/`nofit` and **nothing suggested**,
+  re-applies with `release=True`. It also lists every `unplaced` row.
 - **`remap_grade_items.py`'s `gained` is the four STRING tiers only** — they run
   before anything is proposed, so model-applied rows are a separate count,
   stated beside it whenever `--propose` ran, zeros included.
@@ -366,6 +384,13 @@ argument** — a name that matches outright is never reinterpreted.
   LETTER rule into a number, and `_letter_requirement_result` answers
   `passed: None` when it cannot. No route returns `setup_required`, both copies
   of the client-side gate are gone, `scale_note` says what the scale decides.
+- **A component name must NAME something** — `_component_name_is_readable`
+  (an unmatched closing bracket, or only `_FUNCTION_WORDS`, or no letters) via
+  `_flag_unreadable_component_names` in `_normalize_advanced_grading_model`,
+  so every path is covered. It **flags and never fixes**: the weight is real,
+  so dropping it loses marks and renaming it is a guess. Sets
+  `unreadable_components`, quotes the fragment in an ambiguity, caps
+  confidence at medium. `out of 12)` on PHYS1004.
 - **`_OUTLINE_MAX_WEIGHTS` (80) bounds `_local_outline_analysis`**, which is
   superlinear in grading-label-like lines.
 - **Contacts: the model answers, the server checks the answer against the
@@ -818,7 +843,12 @@ see the result.
   (grade, target, what is needed), then the marks with a source tag (`.gc-src`),
   then everything answering "how did Nexora read my outline" behind the one
   `#outlineDetail` toggle. **No red boxes; "read by a smaller model", the
-  accuracy disclaimer and the verification count are gone for students.**
+  accuracy disclaimer and the verification count are gone for students.** One
+  `.need-line` with an inline target `<select>`; compact `.gc-row`s, not
+  cards; no eyebrows, no pass-mark box, no autosave hint, no Save button.
+- **A note only where it decides something**: `scaleNoteHtml` prints the
+  starter-scale sentence only when a letter or a letter rule is on screen —
+  it was on every unconfigured account, beside a figure with no letter in it.
 - **A typed mark beats a synced one, and the student must SEE the
   disagreement** — `#markConflicts` renders the server's `conflicts` projection
   and says nothing was changed. The synced panel is gone once there is an

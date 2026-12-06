@@ -125,7 +125,87 @@
        sets a colour, so this needs the class to out-rank it. */
     .official-status p.status-warn{margin-top:4px;font-weight:600;color:#E3A99B}
     .pass-rules-live{display:grid;gap:8px}.pass-rule{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border-radius:12px;background:#1E1B17;border:1px solid #8A6A2F}.pass-rule>span{font-weight:900}.pass-rule small{display:block;color:#E8A94A;margin-top:3px}.rule-pass>span{color:#7FB08A}.rule-fail>span{color:#E3A99B}.rule-pending{border-color:#4A443B}.rule-pending>span{color:#857E74}.rule-pending small{color:#B8B1A5}.calculated-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:12px}.calculated-option{padding:14px;border-radius:14px;background:#1E1B17;border:1px solid #8A6A2F}.calculated-option>div{display:flex;justify-content:space-between;gap:8px}.calculated-option>div span{font-size:9px;padding:4px 6px;border-radius:999px;background:#E8A94A}.calculated-option>b{display:block;font-size:24px;margin:10px 0 5px}/* Same reasoning as the headline: a scheme in progress knows what the student is averaging under it, and printing only "Incomplete" threw that away. */.calculated-option>b small{font-size:11px;font-weight:500;opacity:.78}.calculated-option small{color:#E8A94A}.option-calculation-details{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:6px}.option-calculation-details li{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:#EFC584}.option-calculation-details li b{color:#F6DFB8;text-align:right}.calculated-option.best-option{border-color:#E8A94A;box-shadow:0 0 0 1px #E8A94A55,0 15px 40px #8A6A2F33}
-    .need-calculator{background:linear-gradient(145deg,#262218,#1E1B17)}.simple-target{grid-template-columns:minmax(200px,1fr) auto}.required-options{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}.required-options span{font-size:11px;padding:7px 9px;border-radius:999px;background:#2E2920;border:1px solid #8A6A2F}
+    /* ONE LINE where a titled card with five chips, a number field and a
+       Calculate button used to be. The target is a picker inside the
+       sentence, so the question and its control are the same object. */
+    .need-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin:0 0 16px;font-size:15px;color:#F6DFB8}
+    .need-target{color:#B8B1A5;font-size:13px}
+    .need-target select{margin-left:4px;padding:4px 8px;border-radius:999px;border:1px solid #4A4336;background:#1E1B17;color:#F6DFB8;font:inherit;font-size:13px;cursor:pointer}
+
+    /* ONE LINE for a disagreement too, with the detail behind a button:
+       it is usually one row, and only the student who has one wants it. */
+    .mark-conflicts{margin:0 0 16px}
+    .conflict-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0;font-size:13px;color:#EFC584}
+    .conflict-more{padding:3px 11px;border-radius:999px;border:1px solid #8A6A2F;background:#262218;color:#F6DFB8;font:inherit;font-size:12px;cursor:pointer}
+    .conflict-more:hover{background:#2E2820}
+    .conflict-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:7px;font-size:12px;color:#C8BFAE}
+    .conflict-list li{padding:9px 12px;border:1px solid #37322B;border-radius:11px;background:#151310}
+    .conflict-list .cf-name{display:block;font-weight:600;color:#F6DFB8}
+    /* `[hidden]` has to win over the grid. */
+    /* A class that sets `display` out-ranks `[hidden]`, so the id rule has to
+       say it again for every list toggled with `el.hidden`. */
+    #markConflictsList[hidden],#markUnplacedList[hidden]{display:none}
+
+    /* COMPACT MARK ROWS: name, mark, %, weight, source.
+       This was a responsive grid of cards -- each with an eyebrow, a
+       heading, an 88px ring, a Save button and two explanatory paragraphs.
+       Five components filled a screen and a half. */
+    /* A container query, not a media query: this grid sits inside a column
+       between a rail and a sidebar, so the width that decides whether it
+       fits is the CARD's and not the window's. At 800px wide -- a split
+       window, nothing exotic -- the media query below never fired and the
+       name column was squeezed to one character, rendering "Labs" down the
+       page a letter at a time. */
+    .gc-rows{display:block;container-type:inline-size}
+    .gc-row{display:grid;grid-template-columns:minmax(96px,1fr) auto 52px 52px 72px 16px;align-items:center;gap:10px;
+      padding:9px 12px;border:0;border-bottom:1px solid #2A251F;border-radius:0;background:none;box-shadow:none}
+    .gc-row:last-of-type{border-bottom:0}
+    /* `anywhere` was the other half of it: it lets the column's min-content
+       width fall to a single character, so the grid is free to crush it.
+       `break-word` breaks a long word only once there is nowhere else. */
+    .gc-name{min-width:0;overflow-wrap:break-word;font-size:14px;color:#F7F4EF}
+    .gc-row .gc-marks-inputs{display:flex;align-items:center;gap:5px}
+    .gc-row .gc-mark-input{width:56px;padding:6px 8px;border-radius:9px;border:1px solid #4A4336;background:#151310;color:#F7F4EF;font-size:13px;text-align:right}
+    .gc-row .gc-mark-slash{color:#857E74}
+    .gc-pct{font-variant-numeric:tabular-nums;text-align:right;font-size:14px;color:#F6DFB8}
+    .gc-row .gc-weight{font-variant-numeric:tabular-nums;text-align:right;font-size:12px;color:#9A9183;background:none;border:0;padding:0}
+    /* The pill versions of these live further up the sheet and win on
+       source order, so everything they set has to be undone by hand --
+       `text-transform` especially, which is why the source read
+       "BRIGHTSPACE". A row of shouting pills is the card's styling on a
+       line, not a compact row. */
+    .gc-row .gc-src{font-size:11px;font-weight:500;letter-spacing:0;text-transform:none;
+      color:#9A9183;text-align:right;white-space:nowrap;background:none;border:0;padding:0;border-radius:0}
+    .gc-row .gc-src-lms{color:#B8863A}
+    /* `.save-state.is-saved` carries its own background and beats a bare
+       `.gc-row .save-state` on specificity, so once the row folds and the
+       tick is a full-width grid cell it renders as a green bar. Said at the
+       same specificity, for all three states. */
+    .gc-row .save-state,.gc-row .save-state.is-saved,
+    .gc-row .save-state.is-dirty,.gc-row .save-state.is-saving{
+      font-size:12px;font-weight:500;color:#7FB08A;text-align:right;
+      background:none;border:0;padding:0;border-radius:0}
+    .gc-row .save-state.is-dirty{color:#EFC584}
+    .gc-row .gc-warn{grid-column:1/-1;margin:2px 0 0;font-size:11px;color:#E3A99B}
+    .gc-row-rule{grid-template-columns:minmax(0,1fr) auto}
+    .gc-rule-note{font-size:12px;color:#857E74}
+    .gc-members{margin:0 0 8px 12px;border-left:1px solid #2A251F;padding-left:12px}
+    .gc-members-summary{cursor:pointer;font-size:12px;color:#9A9183;padding:6px 0}
+    .gc-member .gc-name{font-size:13px;color:#C8BFAE}
+    @container (max-width:520px){
+      .gc-row{grid-template-columns:minmax(0,1fr) auto;row-gap:4px}
+      .gc-pct,.gc-row .gc-weight,.gc-row .gc-src,.gc-row .save-state{text-align:left;grid-column:auto}
+    }
+    /* The same fold for a browser with no container queries. */
+    @media(max-width:720px){
+      .gc-row{grid-template-columns:minmax(0,1fr) auto;row-gap:4px}
+      .gc-pct,.gc-row .gc-weight,.gc-row .gc-src,.gc-row .save-state{text-align:left;grid-column:auto}
+    }
+
+    /* Two small links, and they read as links rather than as sections. */
+    .grade-links{margin:14px 0 0;font-size:13px}
+    .grade-links a{color:#9A9183;text-decoration:underline;text-underline-offset:2px}
+    .grade-links a:hover{color:#EFC584}
     /* TOP of the Grades tab, and the reason the tab was unusable: this was
        the LAST section, so the grade sat under two scheme tables, a
        confirmed-policy box, chips and three paragraphs about Nexora's own
@@ -157,13 +237,13 @@
     /* The one place two sources are shown disagreeing. Not a red box: the
        student has lost nothing and nothing is broken -- their own mark is
        being used, which is what they asked for. */
-    .mark-conflicts{margin-top:18px;padding:16px 18px;border:1px solid #8A6A2F;border-radius:16px;background:#1E1B17}
-    .mark-conflicts h4{margin:0 0 4px}
-    .mark-conflicts .meta{margin:0}
-    .conflict-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
-    .conflict-list li{padding:10px 12px;border:1px solid #37322B;border-radius:12px;background:#151310;line-height:1.5}
+    .mark-conflicts{margin:0 0 14px;padding:12px 14px;border:1px solid #8A6A2F;border-radius:14px;background:#1E1B17}
     .conflict-list b{font-variant-numeric:tabular-nums}
-    .conflict-list .cf-name{display:block;font-weight:700;margin-bottom:3px}
+    .conflict-list .meta{display:block;font-size:11px;margin:2px 0 7px}
+    /* The picker is not pre-selected to anything, so it has to look like a
+       question rather than a setting that already has a value. */
+    .up-pick{width:100%;max-width:320px;padding:6px 9px;border-radius:9px;border:1px solid #4A4336;background:#1C1A16;color:#F6DFB8;font:inherit;font-size:12px}
+    .up-pick:disabled{opacity:.55}
     /* Sentences, not chips: a chip in a grid whose last column holds prose
        renders one word per line at widths no media query sees. */
     .ambiguity-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:7px}
@@ -263,7 +343,6 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
   <main class="main">
     <div class="top">
       <div><div class="crumb">Dashboard / Courses / {{ course }}</div><h1>{{ course }} Workspace</h1></div>
-      <span class="badge">AI course intelligence ready</span>
     </div>
 
     {# A sync that arrived short is neither a success nor a failure, and it is
@@ -283,21 +362,25 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
     <p class="meta" style="margin:10px 0 0">Last synced {{ synced_course.last_sync_at|local_stamp('%b %d, %Y at %I:%M %p', user) }}{% if synced_course.last_sync_items %} &middot; {{ synced_course.last_sync_items }} item{{ '' if synced_course.last_sync_items == 1 else 's' }} in that sync{% endif %}</p>
     {% endif %}
 
-    <section class="hero">
-      <div class="hero-copy">
-        <div class="eyebrow">COURSE INTELLIGENCE</div>
-        <h2>Everything for {{ course }}, organized automatically.</h2>
-        <p>Lectures, files, quizzes, announcements, deadlines, and AI context from Brightspace appear here as Nexora Sync discovers them.</p>
-      </div>
-      <div class="hero-art"{% if synced_course and synced_course.image_url %} style="background-image:linear-gradient(135deg,rgba(7,9,20,.22),rgba(26,11,62,.55)),url('{{ synced_course.image_url }}');background-size:cover;background-position:center"{% endif %}></div>
-    </section>
+    {# The banner is gone. "Everything for SYSC2310, organized automatically"
+       told a student who had already opened SYSC2310 what the page was, in
+       the largest type on it, above the thing they came for. #}
 
+    {# A count of zero is not information, it is a box saying nothing. Four
+       of them above the tabs was the first screenful on any course Nexora
+       has not finished importing. The boxes with a number in them stay:
+       those do say something. #}
+    {% set _stats = [('Lectures', lecture_count),
+                     ('Assignments', (assignments|length) + (synced_assignments|length)),
+                     ('Resources', resources|length),
+                     ('Course updates', updates|length)]|selectattr('1')|list %}
+    {% if _stats %}
     <section class="stats">
-      <div class="stat"><small>Lectures</small><strong>{{ lecture_count }}</strong></div>
-      <div class="stat"><small>Assignments</small><strong>{{ (assignments|length) + (synced_assignments|length) }}</strong></div>
-      <div class="stat"><small>Resources</small><strong>{{ resources|length }}</strong></div>
-      <div class="stat"><small>Course updates</small><strong>{{ updates|length }}</strong></div>
+      {% for label, count in _stats %}
+      <div class="stat"><small>{{ label }}</small><strong>{{ count }}</strong></div>
+      {% endfor %}
     </section>
+    {% endif %}
 
     {# Overview was a digest of the other tabs and Resources now lives under
        Lectures. A bookmarked ?tab=overview must land somewhere real rather than
@@ -373,10 +456,14 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
         <article class="panel tab-panel" data-panel="announcements" {% if active_tab != 'announcements' %}hidden{% endif %}><h3>Announcements</h3><div class="list">{% for item in announcements %}<div class="item" style="align-items:flex-start"><div><strong>{{ item.title }}</strong><div class="meta" style="line-height:1.55;margin-top:8px">{{ item.content_text[:420] }}</div></div><span class="type">announcement</span></div>{% else %}<div class="empty">No announcements synced yet.</div>{% endfor %}</div></article>
 
         <article class="panel tab-panel grade-intelligence-v3" data-panel="grades" {% if active_tab != 'grades' %}hidden{% endif %}>
-          <div class="grade-head">
-            <div><div class="eyebrow">OUTLINE-DRIVEN</div><h3>Grade Intelligence</h3><p class="meta">Built from the official course outline. Enter marks exactly as you received them, such as <strong>15 out of 20</strong> or <strong>75 out of 100</strong>. Nexora also converts the final numeric result using your saved university grading scale.</p><a class="meta" href="/settings" style="color:var(--purple)">Edit university grading scale →</a></div>
-            {% if outline_profile %}<div class="grade-health"><span>Pass mark</span><strong>{{ outline_profile.pass_mark }}%</strong></div>{% endif %}
-          </div>
+          {# Nothing above the grade. The heading, the eyebrow, the
+             three-sentence explanation of how to type a mark and the pass-mark
+             box all sat between the student and the one number they opened
+             the tab for -- and the tab is already labelled Grades. The
+             grading-scale link is configuration, so it moved into the
+             toggle with the rest of the reading. The pass mark is not
+             deleted: it is what the standing line is measured against and it
+             is stated in the policy inside the toggle. #}
           {% if not outline_profile %}
           {# The button used to say "Open Course Outline" and send the student
              to the other tab. There is no other tab: the outline and the
@@ -429,12 +516,29 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
           {% with trust_course = course, trust_has_grade = True %}
             {% include "_gradestrust.html" %}
           {% endwith %}
-          <section class="need-calculator">
-            <h4>What do I need?</h4>
-            <div class="quick-targets"><button type="button" data-target="{{ outline_profile.pass_mark }}">Pass</button><button type="button" data-target="60">60%</button><button type="button" data-target="70">70%</button><button type="button" data-target="80">80%</button><button type="button" data-target="91">91%</button></div>
-            <div class="target-row simple-target"><label>Custom target<input id="targetGrade" aria-label="Target course grade, percent" type="number" min="0" max="100" step="0.1" value="{{ outline_profile.pass_mark }}"></label><button class="action" id="calcTarget" type="button">Calculate required final</button></div>
-            <div id="requiredFinalResult" class="grade-result">Enter all completed non-final marks first, then calculate.</div>
-          </section>
+          {# ONE LINE. This was a titled card with five target chips, a
+             labelled number field and a Calculate button -- five controls to
+             answer a question with one number in it. The target is a picker
+             inside the sentence, the answer recalculates when it changes, and
+             nothing has to be pressed.
+
+             `#targetGrade` keeps its id and stays an input, because
+             `calculateGradeOutcomes` reads `.value` off it and the quick
+             targets used to write to it. It is a select now: free text here
+             bought a student the ability to ask for 63.5% and cost everyone
+             else a keyboard. #}
+          <p class="need-line" id="needLine">
+            <span id="requiredFinalResult">Working out what you need&hellip;</span>
+            <label class="need-target">for
+              <select id="targetGrade" aria-label="Target course grade">
+                <option value="{{ outline_profile.pass_mark }}">a pass ({{ outline_profile.pass_mark|round(0)|int }}%)</option>
+                <option value="60">60%</option>
+                <option value="70">70%</option>
+                <option value="80">80%</option>
+                <option value="90">90%</option>
+              </select>
+            </label>
+          </p>
           <!-- A typed mark beats a synced one, and the student has to be able
                to SEE that happening. The server has computed `conflicts` --
                component, mine, theirs, reason -- since the two-table design
@@ -442,14 +546,40 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
                outline does not get `#syncedBeforeOutline` at all (the marks
                are in the cards below), so the one case where the two sources
                disagree was invisible on every screen. Nexora changes nothing
-               here; it reports. -->
+               here; it reports.
+
+               One LINE and a button. The heading, the reassurance and the
+               list were three blocks for a thing that is usually one row, and
+               the detail is only wanted by the student who has one. -->
           <section class="mark-conflicts" id="markConflicts" hidden>
-            <h4 id="markConflictsTitle">Your marks and <span data-lms>your LMS</span> disagree</h4>
-            <p class="meta">Nexora is using what you entered. Nothing below has been changed.</p>
-            <ul class="conflict-list" id="markConflictsList"></ul>
+            <p class="conflict-line">
+              <span id="markConflictsSummary"></span>
+              <button type="button" class="conflict-more" id="markConflictsToggle"
+                      aria-expanded="false" aria-controls="markConflictsList">Review</button>
+            </p>
+            <ul class="conflict-list" id="markConflictsList" hidden></ul>
           </section>
-          <div class="mark-entry-intro"><h4>Enter your actual results</h4><p>Use the first box for marks earned and the second for the maximum. Example: <b>15 / 20</b> automatically becomes <b>75%</b>. Leave unfinished work blank. <b>Your marks save automatically</b> as you type — no button to press.</p></div>
-          <div class="grade-components" id="gradeRows">
+          <!-- Marks that arrived and have nowhere to go. Until this existed
+               they were on no screen a student with an outline ever opened:
+               `#syncedBeforeOutline` is gone once there is one, and the Grades
+               tab rendered the SCHEME, so an item nothing matched was simply
+               absent. ELEC 2607 had a 50% Final Exam and two 20% midterms in
+               that state -- 90% of the course outside the grade, with the
+               student told nothing. Same shape as the conflict line above:
+               one sentence, and the detail for whoever has one. -->
+          <section class="mark-conflicts mark-unplaced" id="markUnplaced" hidden>
+            <p class="conflict-line">
+              <span id="markUnplacedSummary"></span>
+              <button type="button" class="conflict-more" id="markUnplacedToggle"
+                      aria-expanded="false" aria-controls="markUnplacedList">Place them</button>
+            </p>
+            <ul class="conflict-list" id="markUnplacedList" hidden></ul>
+          </section>
+          {# The "Enter your actual results" block is gone. It explained a
+             slash between two boxes, said twice that marks save themselves,
+             and sat between the grade and the marks on every visit for ever.
+             The boxes are a mark and an "out of"; the placeholder says so. #}
+          <div class="grade-components gc-rows" id="gradeRows">
             {% for grp in grade_groups %}
             {% set g = grp.parent %}
             {% set is_group = grp.kind == 'group' %}
@@ -457,112 +587,95 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
             {% set varies_by_option = options and g.weight < 0.05 and not is_requirement and not is_group %}
             {% set is_attendance = g.category == 'attendance' %}
             {% set pct = ((g.score / g.max_score) * 100) if g.score is not none else none %}
-            {% if is_requirement %}
-            <article class="grade-component gc-card gc-requirement-card" data-id="{{ g.id }}" data-category="{{ g.category }}">
-              <div class="gc-top">
-                <div><span class="component-category">Requirement</span><h4>{{ g.name }}</h4></div>
-                <div class="gc-badges"><span class="gc-weight gc-weight-rule">Pass rule</span></div>
-              </div>
-              <p class="gc-hint">This is a rule your marks must satisfy &mdash; not a mark you enter. It is checked automatically from the components it covers, and the result appears under <b>Current standing and pass status</b> below.</p>
-            </article>
+            {# A WEIGHT IS NEVER A MAX SCORE. The "out of" box used to be
+               pre-filled with the component's weight whenever no mark had
+               been entered, so a final worth 55% rendered "0 / 55" -- read
+               as marks, in a box, beside a slash. Worse than misleading:
+               the value was FILLED, so a student typing 18 saved 18/20 for
+               a test really out of 85 and the weight became a real maximum
+               in the database. An unmarked component has no maximum.
+               Attendance keeps a default because the "out of" there is a
+               count of sessions, which the outline states. #}
+            {% if is_attendance %}
+              {% set default_max = g.max_score if g.max_score else 5 %}
             {% else %}
-            <article class="grade-component gc-card{% if is_group %} gc-group-card{% endif %}" data-id="{{ g.id }}" data-category="{{ g.category }}"{% if is_group %} data-group data-rule="{{ grp.rule }}"{% endif %}>
-              <div class="gc-top">
-                <div><span class="component-category">{{ g.category|replace('_',' ')|title }}</span><h4>{{ g.name }}</h4></div>
-                <div class="gc-badges">
-                  {# Where this mark came from, on the row itself.
-                     `GradeEntry.source` is the one definition of who may
-                     write a row and its four values are four facts, so the
-                     tag reads straight off it rather than guessing from
-                     whether a number happens to be present. A row with no
-                     mark yet says nothing -- an empty box needs no label
-                     about who filled it. #}
-                  {% if g.score is not none %}{% if g.source in ('brightspace', 'canvas') %}<span class="gc-src gc-src-lms">{{ 'Brightspace' if g.source == 'brightspace' else 'Canvas' }}</span>{% elif g.source == 'manual' %}<span class="gc-src">Yours (kept)</span>{% else %}<span class="gc-src">Typed by you</span>{% endif %}{% endif %}
-                  <span class="save-state {% if g.score is not none %}is-saved{% endif %}" data-save-state {% if g.score is none %}hidden{% endif %}>{% if g.score is not none %}Saved &#10003;{% endif %}</span>
-                  {% if varies_by_option %}<span class="gc-weight gc-weight-multi">Multiple options</span>{% else %}<span class="gc-weight">{{ g.weight|round(1) }}%</span>{% endif %}
-                </div>
-              </div>
-              {# A WEIGHT IS NEVER A MAX SCORE. This box used to be pre-filled
-                 with the component's weight whenever no mark had been entered,
-                 so a final worth 55% rendered "0 / 55" and a midterm worth 20%
-                 rendered "0 / 20" -- read as marks, in a box, beside a slash.
-                 Worse than misleading: the value was FILLED, so a student
-                 typing 18 saved 18/20 for a test that was really out of 85,
-                 and the weight became a real maximum in the database.
+              {% set default_max = g.max_score if (g.score is not none and g.max_score) else '' %}
+            {% endif %}
+            {% set default_earned = g.score if g.score is not none else '' %}
+            {% if is_requirement %}
+            {# A pass rule is not a mark. It keeps a row so the student can
+               see it is accounted for, and says in four words what it is
+               rather than in a paragraph pointing at a section that has
+               since moved behind a toggle. #}
+            <div class="grade-component gc-row gc-row-rule" data-id="{{ g.id }}" data-category="{{ g.category }}">
+              <span class="gc-name">{{ g.name }}</span>
+              <span class="gc-rule-note">Pass rule &mdash; checked automatically</span>
+            </div>
+            {% else %}
+            {# COMPACT: name, mark, %, weight, source, on one line.
 
-                 An unmarked component has no maximum, so the box is empty with
-                 a neutral placeholder and the student supplies both halves of
-                 their own mark. Attendance keeps a default because the "out of"
-                 there is a count of sessions, which the outline states. #}
-              {% if is_attendance %}
-                {% set default_max = g.max_score if g.max_score else 5 %}
-              {% else %}
-                {% set default_max = g.max_score if (g.score is not none and g.max_score) else '' %}
-              {% endif %}
-              {% set default_earned = g.score if g.score is not none else '' %}
-              <div class="gc-ring-row">
-                <div class="gc-ring-wrap">
-                  <svg viewBox="0 0 88 88" width="88" height="88">
-                    <circle class="gc-ring-track" cx="44" cy="44" r="38"></circle>
-                    <circle class="gc-ring-fill" data-ring cx="44" cy="44" r="38" stroke-dasharray="238.76" stroke-dashoffset="{% if pct is not none %}{{ (238.76 - (238.76 * ([pct,100]|min) / 100))|round(2) }}{% else %}238.76{% endif %}"></circle>
-                  </svg>
-                  <div class="gc-ring-label" data-ring-label>{% if pct is not none %}{{ pct|round(0)|int }}%{% else %}&mdash;{% endif %}</div>
-                </div>
-                {% if is_group %}
-                <div class="gc-marks gc-group-summary">
-                  <span class="gc-marks-label" data-marks-label>Your average across all {{ grp.children|length }}</span>
-                  <div class="gc-marks-inputs">
-                    <input class="edit-earned gc-mark-input" type="text" inputmode="decimal" placeholder="0" value="{{ default_earned }}" aria-label="0">
-                    <span class="gc-mark-slash">/</span>
-                    <input class="edit-max-input gc-mark-input" type="text" inputmode="decimal" placeholder="100" value="{{ g.max_score if (g.score is not none and g.max_score) else 100 }}" aria-label="100">
-                  </div>
-                  <div class="gc-group-readout" data-group-readout hidden></div>
-                </div>
-                {% else %}
-                <div class="gc-marks">
-                  <span class="gc-marks-label" data-marks-label>{% if is_attendance %}Sessions attended{% else %}Your marks{% endif %}</span>
-                  <div class="gc-marks-inputs">
-                    <input class="edit-earned gc-mark-input" type="text" inputmode="decimal" placeholder="0" value="{{ default_earned }}" aria-label="0">
-                    <span class="gc-mark-slash">/</span>
-                    <input class="edit-max-input gc-mark-input" type="text" inputmode="decimal" placeholder="{{ default_max if default_max != '' else 'out of' }}" value="{{ default_max }}" aria-label="Out of">
-                  </div>
-                  <button class="gc-save-fallback save-grade" type="button" title="Marks save automatically">Save now</button>
-                </div>
-                {% endif %}
-              </div>
-              <!-- Kept ahead of the member rows: autoSaveRow resolves this card's
-                   name/weight with querySelector, which returns the first match in
-                   document order. Behind <details> a member would answer instead and
-                   the group would save itself under a member's identity. -->
+               This was a card per component -- an eyebrow, a heading, an 88px
+               progress ring, a "Save now" button, a "Saves automatically as
+               you type" line and an orange paragraph explaining that a weight
+               is not a maximum. Five of them filled a screen and a half to
+               show five numbers.
+
+               Every hook the script needs is still here and under the same
+               name: `.grade-component`, `.edit-earned`, `.edit-max-input`,
+               the three hidden `.edit-*` fields, `[data-ring-label]` for the
+               percentage and `[data-save-state]`. The ring itself is gone;
+               `updateConverted` already tolerates a missing `[data-ring]`,
+               which is why the percentage reads off the label alone. #}
+            <div class="grade-component gc-row{% if is_group %} gc-row-group{% endif %}" data-id="{{ g.id }}" data-category="{{ g.category }}"{% if is_group %} data-group data-rule="{{ grp.rule }}"{% endif %}>
+              <span class="gc-name">{{ g.name }}</span>
+              <span class="gc-marks-inputs">
+                <input class="edit-earned gc-mark-input" type="text" inputmode="decimal" placeholder="mark" value="{{ default_earned }}" aria-label="{{ g.name }}: mark earned">
+                <span class="gc-mark-slash">/</span>
+                <input class="edit-max-input gc-mark-input" type="text" inputmode="decimal" placeholder="{{ default_max if default_max != '' else 'out of' }}" value="{% if is_group %}{{ g.max_score if (g.score is not none and g.max_score) else 100 }}{% else %}{{ default_max }}{% endif %}" aria-label="{{ g.name }}: out of">
+              </span>
+              <span class="gc-pct" data-ring-label>{% if pct is not none %}{{ pct|round(0)|int }}%{% else %}&mdash;{% endif %}</span>
+              <span class="gc-weight">{% if varies_by_option %}varies{% else %}{{ g.weight|round(1) }}%{% endif %}</span>
+              {# `GradeEntry.source` is the one definition of who may write a
+                 row and its four values are four facts, so the tag reads
+                 straight off it. A row with no mark says nothing: an empty
+                 box needs no label about who filled it. #}
+              <span class="gc-src{% if g.source in ('brightspace', 'canvas') %} gc-src-lms{% endif %}">{% if g.score is not none %}{% if g.source == 'brightspace' %}Brightspace{% elif g.source == 'canvas' %}Canvas{% elif g.source == 'manual' %}Yours{% else %}You{% endif %}{% endif %}</span>
+              <span class="save-state {% if g.score is not none %}is-saved{% endif %}" data-save-state {% if g.score is none %}hidden{% endif %}>{% if g.score is not none %}&#10003;{% endif %}</span>
+              <span class="gc-marks-label" data-marks-label hidden>{% if is_group %}Average across all {{ grp.children|length }}{% elif is_attendance %}Sessions attended{% else %}Your marks{% endif %}</span>
+              <span class="gc-group-readout" data-group-readout hidden></span>
+              <span class="gc-warn" data-converted-note hidden>Over 100%</span>
+              <!-- Kept ahead of the member rows: autoSaveRow resolves this
+                   row's name/weight with querySelector, which returns the
+                   first match in document order. Behind <details> a member
+                   would answer instead and the group would save itself under
+                   a member's identity. -->
               <input class="edit-name" type="hidden" value="{{ g.name }}"><input class="edit-weight" type="hidden" value="{{ g.weight }}"><input class="edit-max" type="hidden" value="{{ g.max_score }}">
-              {% if is_group %}
-              <details class="gc-members">
-                <summary class="gc-members-summary"><span class="gc-members-caret" aria-hidden="true">&#9654;</span> Or enter each of the {{ grp.children|length }} separately{% if grp.rule %} &mdash; Nexora then applies <b>{{ grp.rule }}</b>{% endif %}</summary>
-                <div class="gc-members-list">
-                  {% for c in grp.children %}
-                  {% set cpct = ((c.score / c.max_score) * 100) if c.score is not none else none %}
-                  {% set cmax = c.max_score if (c.score is not none and c.max_score) else 100 %}
-                  <div class="grade-component gc-member" data-id="{{ c.id }}" data-category="{{ c.category }}" data-member-of="{{ g.id }}">
-                    <span class="gc-member-name">{{ c.name }}</span>
-                    <div class="gc-marks-inputs gc-member-inputs">
-                      <input class="edit-earned gc-mark-input" type="text" inputmode="decimal" placeholder="0" value="{{ c.score if c.score is not none else '' }}" aria-label="0">
-                      <span class="gc-mark-slash">/</span>
-                      <input class="edit-max-input gc-mark-input" type="text" inputmode="decimal" placeholder="{{ cmax }}" value="{{ cmax }}" aria-label="{{ cmax }}">
-                    </div>
-                    <span class="gc-member-pct" data-ring-label>{% if cpct is not none %}{{ cpct|round(0)|int }}%{% else %}&mdash;{% endif %}</span>
-                    <span class="save-state gc-member-state {% if c.score is not none %}is-saved{% endif %}" data-save-state {% if c.score is none %}hidden{% endif %}>{% if c.score is not none %}Saved &#10003;{% endif %}</span>
-                    <input class="edit-name" type="hidden" value="{{ c.name }}"><input class="edit-weight" type="hidden" value="{{ c.weight }}"><input class="edit-max" type="hidden" value="{{ c.max_score }}">
-                  </div>
-                  {% endfor %}
+            </div>
+            {% if is_group %}
+            <details class="gc-members">
+              <summary class="gc-members-summary">Enter each of the {{ grp.children|length }} separately{% if grp.rule %} &mdash; Nexora applies <b>{{ grp.rule }}</b>{% endif %}</summary>
+              <div class="gc-members-list">
+                {% for c in grp.children %}
+                {% set cpct = ((c.score / c.max_score) * 100) if c.score is not none else none %}
+                {% set cmax = c.max_score if (c.score is not none and c.max_score) else 100 %}
+                <div class="grade-component gc-row gc-member" data-id="{{ c.id }}" data-category="{{ c.category }}" data-member-of="{{ g.id }}">
+                  <span class="gc-name">{{ c.name }}</span>
+                  <span class="gc-marks-inputs">
+                    <input class="edit-earned gc-mark-input" type="text" inputmode="decimal" placeholder="mark" value="{{ c.score if c.score is not none else '' }}" aria-label="{{ c.name }}: mark earned">
+                    <span class="gc-mark-slash">/</span>
+                    <input class="edit-max-input gc-mark-input" type="text" inputmode="decimal" placeholder="{{ cmax }}" value="{{ cmax }}" aria-label="{{ c.name }}: out of">
+                  </span>
+                  <span class="gc-pct" data-ring-label>{% if cpct is not none %}{{ cpct|round(0)|int }}%{% else %}&mdash;{% endif %}</span>
+                  <span class="gc-weight"></span>
+                  <span class="gc-src"></span>
+                  <span class="save-state {% if c.score is not none %}is-saved{% endif %}" data-save-state {% if c.score is none %}hidden{% endif %}>{% if c.score is not none %}&#10003;{% endif %}</span>
+                  <span class="gc-warn" data-converted-note hidden>Over 100%</span>
+                  <input class="edit-name" type="hidden" value="{{ c.name }}"><input class="edit-weight" type="hidden" value="{{ c.weight }}"><input class="edit-max" type="hidden" value="{{ c.max_score }}">
                 </div>
-                <p class="gc-hint">Leave anything you have not written yet blank &mdash; only completed entries count toward the total.</p>
-              </details>
-              {% else %}
-              <p class="gc-autosave-hint meta">Saves automatically as you type.</p>
-              <p class="gc-hint">{% if is_attendance %}Number of sessions attended, out of {{ default_max }} total.{% elif g.notes %}{{ g.notes }}{% else %}Enter your mark as it was given, e.g. <b>72/85</b>. This component is worth {{ g.weight|round(1) }}% of the course, which is not what it was marked out of.{% endif %}</p>
-              {% endif %}
-              <p class="gc-warn" data-converted-note hidden>That's over 100% of this component's marks.</p>
-            </article>
+                {% endfor %}
+              </div>
+            </details>
+            {% endif %}
             {% endif %}
             {% else %}<div class="empty">No components were extracted. Re-upload the outline and analyze it again.</div>{% endfor %}
           </div>
@@ -588,22 +701,15 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
                  read it without opening anything. -->
             <div id="outcomeTable"></div>
             <div id="passRulesLive"></div>
-          {% if options %}
-          <section class="grading-options-explainer">
-            <div class="section-title-row"><div><span class="component-category">MULTIPLE GRADING OPTIONS</span><h4>Nexora calculates every eligible option</h4></div><span class="best-policy">Best valid result wins</span></div>
-            <div class="option-scheme-grid">
-              {% for option in options %}
-              <article class="option-scheme-card"><strong>{{ option.option_name }}</strong><ul>
-                {% for c in option.components %}<li><span>{{ c.source or c.name or c.component or c.label or (c.source_group|join(', ')) or 'Assessment' }}</span><b>{{ c.weight }}%</b></li>{% endfor %}
-              </ul>{% if option.eligibility and (option.eligibility.requires_completed or option.eligibility.minimum_written_tests) %}<small>{{ option.eligibility.message or ('Requires ' ~ (option.eligibility.requires_completed or option.eligibility.minimum_written_tests) ~ ' of the listed assessments') }}</small>{% endif %}</article>
-              {% endfor %}
-            </div>
-          </section>
-          {% endif %}
+          {# The static per-scheme table used to sit here as well, listing
+             every option's components and weights -- the same schemes
+             `#outcomeTable` renders directly above, with the live standing
+             on each. Two tables of one thing, one of them unable to say
+             where the student stands in it. The live one wins. #}
           {% if pass_rules or selection_rules or derived_components or scheme_policies or policy_components or not is_confirmed %}
           <section class="policy-review {% if not is_confirmed %}policy-review-pending{% endif %}" id="policyReview">
             <div class="section-title-row">
-              <div><span class="component-category">{% if is_confirmed %}CONFIRMED GRADING POLICY{% else %}DETECTED GRADING POLICY{% endif %}</span><h4>{% if is_confirmed %}This is the policy Nexora uses to calculate your grade{% else %}Does this look right?{% endif %}</h4>{# What ACTUALLY ran for this policy, never a fixed sentence. This line used to
+              <div><h4>{% if is_confirmed %}This is the policy Nexora uses to calculate your grade{% else %}Does this look right?{% endif %}</h4>{# What ACTUALLY ran for this policy, never a fixed sentence. This line used to
    claim "independent fact extraction, policy compilation, adversarial
    verification, and mathematical checks" over every scheme, including ones the
    deterministic parser produced with no model involved at all -- a confident,
@@ -805,7 +911,21 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
           </div>
           {% endif %}
           </section>
+          {# The grading-scale link used to sit under the panel heading, in
+             the paragraph that is gone. It decides how a percentage becomes
+             a letter, which is a setting rather than a grade. #}
+          <p class="meta"><a href="/settings">Edit your university grading scale &rarr;</a></p>
           {% if outline_profile %}</details>{% endif %}
+          {% if outline_profile %}
+          {# TWO SMALL LINKS and nothing else. The toggle's own summary is
+             one of them, so it is styled as a link rather than a section
+             heading; the what-if lives on the grade calculator, which is
+             the one place a hypothetical can be typed without it being
+             saved. #}
+          <p class="grade-links">
+            <a href="/grade-calculator?course={{ course|urlencode }}#whatIf">What if&hellip;</a>
+          </p>
+          {% endif %}
         </article>
         <article class="panel tab-panel" data-panel="study" {% if active_tab != 'study' %}hidden{% endif %}><h3>AI Study Tools</h3><p class="meta">Turn any synced lecture into grounded flashcards, quizzes, summaries or a complete study guide. The source is fetched from Brightspace only when needed.</p>
           <form class="upload-box" id="materialUploadForm"><strong>Upload a lecture manually</strong><div class="meta">Use this only when Brightspace blocks a file. The extracted text is cached, not the original file.</div><div class="upload-row" style="margin-top:12px"><input id="materialFile" aria-label="Lecture or course file to upload" type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.html,.py,.java,.c,.cpp,.js" required><button class="action" type="submit">Upload lecture</button></div><div id="materialUploadStatus" class="meta"></div></form><div class="tool-picker"><select id="studySource"><option value="">Choose a lecture or resource</option>{% for item in lectures + resources %}<option value="{{ item.source_uid }}">{{ item.title }}</option>{% endfor %}</select><button class="action make-tool" data-type="flashcards">Flashcards</button><button class="action make-tool" data-type="quiz">Quiz</button><button class="action make-tool" data-type="study_guide">Study guide</button><button class="action make-tool" data-type="summary">Summary</button></div>
@@ -984,10 +1104,10 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
     row.dataset.saveToken=String(Date.now());const token=row.dataset.saveToken;
     setSaveState(row,'Saving…','is-saving');
     try{
-      await saveGrade({id:row.dataset.id,name:row.querySelector('.edit-name').value,score:`${earned}/${max}`,max_score:max,weight:row.querySelector('.edit-weight').value,category:row.querySelector('.component-category')?.textContent.trim().toLowerCase()});
+      await saveGrade({id:row.dataset.id,name:row.querySelector('.edit-name').value,score:`${earned}/${max}`,max_score:max,weight:row.querySelector('.edit-weight').value,category:row.dataset.category||''});
       if(row.dataset.saveToken!==token)return; // a newer edit landed while this save was in flight
       setSaveState(row,'Saved ✓','is-saved');
-      try{await calculateGradeOutcomes(false)}catch(err){unconfirmedNote(err)}
+      try{await calculateGradeOutcomes()}catch(err){unconfirmedNote(err)}
     }catch(err){
       if(row.dataset.saveToken!==token)return;
       setSaveState(row,'Save failed — check your marks','is-dirty');
@@ -1100,28 +1220,38 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
      student who had already lost too many marks elsewhere to reach 91 -- the
      right answer to the wrong question, and it reads as the page being broken.
      Say it is out of reach, and say where the course actually lands. */
-  function targetAnswerHtml(d){
-    const target=Number(d.target);
-    const ignored='<p>Your saved final-exam mark was ignored for this target calculation.</p>';
-    if(d.required_final!==null&&d.required_final!==undefined){
-      if(d.required_final>100){
+  /* ONE sentence, because the need line is one line. What this replaced
+     returned a <strong> and a <p> -- a block inside a paragraph, and three
+     sentences where the student asked for a number. The branches stay
+     separate: collapsing them into "you need X" would print a figure for
+     the two cases that do not have one. */
+  function needSentence(d){
+    const req=(d.mode==='multiple_options')
+      ? (d.best_required_final ? d.best_required_final.required_final : null)
+      : d.required_final;
+    if(req!==null&&req!==undefined){
+      if(req>100){
         const best=d.max_with_perfect_final;
-        return `<strong>${target}% is out of reach.</strong><p>`
-          +(best!==null&&best!==undefined
-            ?`Even 100% on the final exam finishes the course at <b>${best}%</b>. `
-            :'')
-          +'Nothing on the final can get you there, so aim at a target you can still hit.</p>';
+        return (best!==null&&best!==undefined)
+          ? `Out of reach — even 100% on the final finishes at ${best}%`
+          : 'Out of reach — nothing on the final can get you there';
       }
-      return `<strong>You need at least ${Math.max(0,d.required_final)}% on the final exam.</strong>${ignored}`;
+      return `You need ${Math.max(0,req)}% on the final exam`;
     }
     if(d.needed_average!==null&&d.needed_average!==undefined){
-      if(d.needed_average>100){
-        return `<strong>${target}% is out of reach.</strong><p>It would take more than 100% on everything still outstanding.</p>`;
-      }
-      return `<strong>You need ${Math.max(0,d.needed_average)}% average on remaining work.</strong>`;
+      return d.needed_average>100
+        ? 'Out of reach — it would take more than 100% on everything left'
+        : `You need ${Math.max(0,d.needed_average)}% average on what is left`;
     }
-    return '<strong>No remaining calculation available.</strong>';
+    /* The old initial text said "Enter all completed non-final marks first"
+       and stayed there on a course whose marks were all in -- it was static
+       markup that only the Calculate button replaced. This branch is the
+       honest one: the engine has been asked and has no figure. */
+    return (Number(d.completed_weight)>0)
+      ? 'Nothing left to calculate'
+      : 'Enter a mark to see what you need';
   }
+
 
   /* Where the student actually stands, while the official grade is still
      undecided. All three live in `static/nexora-standing.js`, loaded by this
@@ -1141,6 +1271,19 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
      server's; `esc` is required because the scheme name in it is model
      output. */
   function weightsWarnHtml(d){const w=weightsWarning(d);return w?`<p class="status-warn">${esc(w)}</p>`:''}
+  /* The scale note only when the scale is DECIDING something here. It used
+     to print on every unconfigured account, including a course showing
+     `87.65% so far` and no letter anywhere on the page -- a sentence asking
+     a student to go and configure something that would change nothing they
+     can see. The scale turns a number into a letter and a letter rule into
+     a number; where neither is on the screen it has no job. */
+  function scaleNoteHtml(d){
+    if(d.grading_scale_configured)return '';
+    const rules=(d.letter_rule_results||[]).length>0;
+    if(!d.letter_grade&&!rules)return '';
+    return '<p class="meta">Using the starter scale. Save your university '
+      +'scale in Settings for official letter conversion.</p>';
+  }
   // The outline's logic, painted into the collapsed section rather than under
   // the figure. Called once at the end of `calculateGradeOutcomes`, so both
   // the single-scheme and multi-option branches get it from one place --
@@ -1149,30 +1292,114 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
   // Two sources disagreeing, said once, from the server's own `conflicts`.
   // Runs on a course that HAS an outline, which is exactly the case
   // `#syncedBeforeOutline` deliberately does not cover.
-  async function paintConflicts(){
-    const box=document.getElementById('markConflicts');if(!box)return;
+  /* One fetch, two notices. Both read the same panel and the request is not
+     free, so asking twice would be two round trips for one answer. */
+  async function paintSyncNotices(){
+    if(!document.getElementById('markConflicts')
+       &&!document.getElementById('markUnplaced'))return;
     let data;
     try{const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/synced-grades`);
       if(!r.ok)return;data=await r.json()}catch(e){return}
+    paintConflicts(data);paintUnplaced(data);
+  }
+  function paintConflicts(data){
+    const box=document.getElementById('markConflicts');if(!box)return;
     const rows=(data.conflicts||[]).filter(c=>c.mine&&c.theirs);
     if(!rows.length)return;
     const lms=data.source_label||'your LMS';
-    box.querySelectorAll('[data-lms]').forEach(el=>{el.textContent=lms});
-    document.getElementById('markConflictsList').innerHTML=rows.map(c=>
+    /* ONE line. The heading, the reassurance and the list were three blocks
+       for what is usually one row -- and "Nexora is using what you entered"
+       is the fact that matters, so it is in the line itself rather than
+       under a heading above it. */
+    const summary=document.getElementById('markConflictsSummary');
+    summary.textContent=rows.length===1
+      ? `${lms} posted a different mark for ${rows[0].component||'one component'}. `
+        + 'Nexora is using yours.'
+      : `${lms} posted different marks for ${rows.length} components. `
+        + 'Nexora is using yours.';
+    const list=document.getElementById('markConflictsList');
+    list.innerHTML=rows.map(c=>
       `<li><span class="cf-name">${esc(c.component||'This component')}</span>`
       +`You entered <b>${esc(c.mine)}</b>. ${esc(lms)} posted <b>${esc(c.theirs)}</b>.`
       +`${c.reason==='other_lms'?' That came from a different LMS.':''}</li>`).join('');
+    const more=document.getElementById('markConflictsToggle');
+    more.onclick=()=>{const open=list.hidden;list.hidden=!open;
+      more.setAttribute('aria-expanded',String(open));
+      more.textContent=open?'Hide':'Review'};
+    box.hidden=false;
+  }
+  /* Marks that arrived and fit nothing on the scheme.
+     **Nexora never files one away by itself.** The row is shown with its
+     weight and a picker, and the mark does not move until the student
+     chooses -- including "not part of my scheme", which is an answer and is
+     remembered. Counting it would invent a scheme the outline does not
+     state; dropping it loses a mark they earned; staying silent is what put
+     a 50% final exam outside a grade with nobody told. */
+  function paintUnplaced(data){
+    const box=document.getElementById('markUnplaced');if(!box)return;
+    const rows=(data.items||[]).filter(x=>!x.mapped_to&&!x.display_only
+      &&x.map_source!=='skip'&&x.map_source!=='student');
+    if(!rows.length)return;
+    /* Lead with the ones that cannot be left: a 50% final and an orientation
+       quiz are not the same row, and the sentence says which kind this is. */
+    rows.sort((a,b)=>(b.must_place?1:0)-(a.must_place?1:0));
+    const heavy=rows.filter(x=>x.must_place).length;
+    document.getElementById('markUnplacedSummary').textContent=
+      (rows.length===1
+        ? `One mark arrived that Nexora could not place: ${rows[0].name}.`
+        : `${rows.length} marks arrived that Nexora could not place.`)
+      +(heavy?' It is not counting them. Tell it where they go.'
+             :' They are not counted. Tell Nexora where they go.');
+    const list=document.getElementById('markUnplacedList');
+    const options=(data.components||[]);
+    list.innerHTML=rows.map((x,i)=>{
+      const w=(x.course_weight===null||x.course_weight===undefined)
+        ? '' : ` · worth ${Number(x.course_weight)}% of the course`;
+      return `<li><span class="cf-name">${esc(x.name||'This mark')}</span>`
+        +`<span class="meta">${esc(x.category||'No category')}${esc(w)}</span>`
+        +`<select class="up-pick" data-uid="${esc(x.item_uid)}"`
+        +` aria-label="Where ${esc(x.name||'this mark')} belongs">`
+        +'<option value="">Choose a component…</option>'
+        +options.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')
+        +'<option value="__skip__">Not part of my scheme</option>'
+        +'</select></li>';
+    }).join('');
+    /* NOT pre-selected to anything. A prefilled value is sent on the first
+       change anywhere in the list and would make a guess nobody read into a
+       choice the student made. */
+    list.querySelectorAll('.up-pick').forEach(pick=>{
+      pick.onchange=async()=>{
+        if(!pick.value)return;
+        pick.disabled=true;
+        try{
+          await fetch(`/api/course/${encodeURIComponent(COURSE)}/synced-grades/map`,
+            {method:'POST',headers:{'Content-Type':'application/json'},
+             body:JSON.stringify({item_uid:pick.dataset.uid,
+               component:pick.value==='__skip__'?'':pick.value})});
+          location.reload();
+        }catch(e){pick.disabled=false}
+      };
+    });
+    const more=document.getElementById('markUnplacedToggle');
+    more.onclick=()=>{const open=list.hidden;list.hidden=!open;
+      more.setAttribute('aria-expanded',String(open));
+      more.textContent=open?'Hide':'Place them'};
     box.hidden=false;
   }
   function paintRules(d){const el=document.getElementById('passRulesLive');if(!el)return;
     el.innerHTML=`<div class="pass-rules-live">${(d.pass_rules||[]).map(ruleHtml).join('')}${(d.letter_rule_results||[]).map(x=>`<div class="rule-live ${x.passed===true?'ok':x.passed===false?'bad':''}"><strong>${x.scope==='prerequisite'?'Prerequisite eligibility':'Letter-grade rule'}: ${esc(x.message)}</strong><span>${x.needs_scale?'Set your grading scale in Settings':`${x.actual_letter||'—'} · requires ${x.required_letter}${x.required_numeric!==null?` (${x.required_numeric}%+)`:''}`}</span></div>`).join('')}</div>`}
 
   function unconfirmedNote(err){const outcome=document.getElementById('gradeOutcome');if(!outcome)return;if(!/confirm the detected grading policy/i.test((err&&err.message)||''))return;outcome.innerHTML='<div class="official-status">Your marks are saved. Confirm the grading policy above and Nexora will report your official standing.</div>'}
-  async function calculateGradeOutcomes(showTarget=true){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${!d.grading_scale_configured?'<p class="meta">Using the starter scale. Save your university scale in Settings for official letter conversion.</p>':''}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(showTarget){const req=d.best_required_final;if(req){need.innerHTML=`<strong>You need at least ${req.required_final}% on the final exam</strong><p>Lowest requirement comes from ${esc(req.option_name)}. Any saved final-exam mark was ignored for this hypothetical calculation. Nexora still enforces every mandatory pass rule.</p><div class="required-options">${(d.required_final_by_option||[]).map(x=>`<span>${esc(x.option_name)}: ${x.required_final===null?'Not currently calculable':x.required_final+'%'}</span>`).join('')}</div>`}else{need.innerHTML='<strong>This target cannot be calculated yet.</strong><p>Enter the required test and attendance results first, or the target is mathematically unavailable.</p>'}}}else{const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${!d.grading_scale_configured?'<p class="meta">Using the starter scale. Save your university scale in Settings for official letter conversion.</p>':''}</div>`;table.innerHTML='';if(showTarget)need.innerHTML=targetAnswerHtml(d)}paintRules(d);return d}
-  const calcTarget=document.getElementById('calcTarget');if(calcTarget)calcTarget.onclick=async()=>{calcTarget.disabled=true;calcTarget.textContent='Calculating…';try{await calculateGradeOutcomes(true)}catch(e){document.getElementById('requiredFinalResult').textContent=e.message}finally{calcTarget.disabled=false;calcTarget.textContent='Calculate required final'}};
-  document.querySelectorAll('.quick-targets button').forEach(b=>b.onclick=()=>{const t=document.getElementById('targetGrade');if(t&&calcTarget){t.value=b.dataset.target;calcTarget.click()}});
-  if(document.getElementById('gradeOutcome'))calculateGradeOutcomes(false).catch(unconfirmedNote);
-  paintConflicts();
+  async function calculateGradeOutcomes(){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(need)need.textContent=needSentence(d)}else{const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML='';if(need)need.textContent=needSentence(d)}paintRules(d);return d}
+  /* The chips and the Calculate button are gone: the target is a picker
+     inside the sentence, and changing it recalculates. Nothing to press. */
+  (function(){const t=document.getElementById('targetGrade');if(!t)return;
+    t.onchange=async()=>{const need=document.getElementById('requiredFinalResult');
+      if(need)need.textContent='Working out what you need…';
+      try{await calculateGradeOutcomes()}
+      catch(e){if(need)need.textContent=e.message}};})();
+  if(document.getElementById('gradeOutcome'))calculateGradeOutcomes().catch(unconfirmedNote);
+  paintSyncNotices();
 
   async function readJsonSafe(r){try{return await r.json()}catch{return {error:`Nexora's server had a temporary problem (HTTP ${r.status}). Please try again in a moment.`}}}
   function setOutlineWorking(status,text){status.className='outline-status meta is-working';status.innerHTML=`<span class="spinner" aria-hidden="true"></span><span>${text}</span>`;}

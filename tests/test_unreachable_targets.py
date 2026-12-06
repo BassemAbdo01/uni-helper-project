@@ -115,11 +115,18 @@ def test_a_perfect_final_target_is_exactly_reachable(student, client):
 # ------------------------------------------------- the page's own wording
 
 def test_the_workspace_names_an_unreachable_target(student, client):
-    """The template has to carry both branches, not just the number."""
+    """The template has to carry both branches, not just the number.
+
+    Pinned on the MECHANISM rather than the sentence: the need line is one
+    line now (`needSentence`) and the old wording went with the three-block
+    version of it. What must survive is that the unreachable branch exists at
+    all and says where the course actually lands -- "you need 118% on the
+    final" is the right answer to the wrong question, and it reads as the
+    page being broken."""
     body = client.get("/course/BIOL1103").get_data(as_text=True)
-    assert "is out of reach" in body
+    assert "Out of reach" in body
     assert "max_with_perfect_final" in body
-    assert "required_final>100" in body.replace(" ", "")
+    assert "req>100" in body.replace(" ", "")
 
 
 def test_the_calculator_answers_the_target_it_was_given(student, client):

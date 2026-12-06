@@ -5189,6 +5189,100 @@ never adds a column to a table that already exists and reading the dict proves
 nothing. Existing rows survived and took the defaults, which means every
 account that already exists is shown the notice once, which is right.
 
+## A name that is not a name, and a mark with nowhere to go
+
+2026-12-06. Five findings off `scripts/audit_model_mappings.py` run against
+production, all of them silent and all of them the same shape: Nexora had an
+answer it was not entitled to treat as final.
+
+**PHYS1004 (user 1) had a component literally called `out of 12)`**, and
+twelve synced quizzes mapped into it. It is the tail half of "Quizzes (best
+10 out of 12)" split across two lines somewhere upstream. The local parser
+already refuses that exact shape — `_looks_like_grading_label` rejects a
+closing bracket with no opener, written for a PDF table that put "Assessment"
+in one cell and "(out of 12)" in the next — but a model answering JSON reaches
+none of that code, so the guard was on one of three paths.
+
+The check now sits in `_normalize_advanced_grading_model`, which every path
+runs through. Three structural signals and no vocabulary:
+`_component_name_is_readable` refuses an unmatched closing bracket, a name
+built only of `_FUNCTION_WORDS`, and a name with no letters in it. It is
+deliberately not `_looks_like_grading_label`: that rejects anything containing
+"bonus", which is right when deciding whether a line in a PDF is a grading row
+and wrong about a component a model has already decided on — "Bonus Quiz" is
+an ordinary name.
+
+**It flags and never fixes.** The weight is real even where the name is not,
+so dropping the component loses marks the student earned, and renaming it is
+Nexora guessing what the outline said. What is available is saying so, in the
+place the screen already shows what the outline did not settle, and quoting
+the fragment back so the student can find the line it came from.
+`unreadable_components` is a field as well as a sentence so an operator can
+list every analysis in this state. Confidence is capped at medium rather than
+zeroed — the weights may well be right.
+
+**ELEC2607A (user 29) had a Final Exam worth 50 and two midterms worth 20
+each recorded as `nofit`.** A model had been asked, said nothing on the scheme
+matched, and Nexora filed that as settled: 90% of the course outside the grade
+with the student told nothing. ECOR1034B (user 31) had two "Sept 21 / Sept. 09
+Class Activity" items worth 10 each in the same state.
+
+`nofit` exists for a good reason — it is the record that the question was put,
+which is what stops a course whose one stray item is a safety-training quiz
+spending a Gemini call every time its grades are opened. It is a reasonable
+answer about an orientation quiz. It is never a reasonable answer about the
+final. So `_item_must_be_placed` splits the two: course weight ≥ 5, **or** a
+name matching exam/midterm/final/test, and the row is recorded as `unplaced`
+instead. The model's look is still recorded (re-asking costs quota); what
+changes is who is asked next. The two failure modes are not symmetric, which
+is why the signal errs wide: a word added to the list shows a student one more
+row, and a word left out files one more row away silently.
+
+Showing them took new markup. A course with an outline does not get
+`#syncedBeforeOutline` — the marks are in the cards below — and the Grades tab
+rendered the SCHEME, so an item nothing matched was absent from the one screen
+a student with an outline ever opens. `#markUnplaced` is the same shape as the
+conflict line beside it: one sentence, a button, and a picker per row that is
+not pre-selected to anything.
+
+**`nofit` was also permanent.** It is kept across a sync on purpose, and that
+is right while the scheme is the one the model was shown — but a re-analysis
+replaces that scheme, and the old answer went on applying to a course that no
+longer existed. `_reopen_model_decided_mappings` clears `nofit`, `unplaced`
+and `unsure` as the analysis's last act, beside the `GradeEntry` delete.
+Student answers are untouched: a re-read of the outline is not a reason to ask
+them the same question again.
+
+**A revert re-offered what it undid.** `--revert` demoted a model-applied
+mapping to `unsure` + `suggested_to`, and `suggested_to` renders as a one-tap
+"Yes — it is Labs" beside the item. A revert happens because somebody decided
+that mapping is wrong, so that is the same wrong answer wearing a question
+mark. It now takes the mapping off and suggests nothing. The decision moved
+into `revert_row` so a test can call the real thing rather than restate it.
+
+What stops the model proposing Pre-Lab Quiz → Labs again is not a flag but a
+rule. `_stems_match` refuses it because a word in FRONT changes the
+assessment — the bug that showed a student with no lab marks "Labs 16/16,
+100%" and told them the lab requirement was satisfied. A model answering
+"Labs" is overturning that rule, not supplying evidence it lacked. So
+`_component_is_buried_in_item` checks before the proposal is stored: the
+component's name sitting strictly INSIDE the item's, words on either side, is
+refused outright unless `_outline_names_the_item` finds it in the outline's
+own words. Buried means strictly buried — a component's name at either END is
+the ordinary case the three matching tiers exist for, and a rule that caught
+"Assignment 3 Part B" would switch the matcher off.
+
+Two layout bugs fell out of testing the new notice at 800px, both in
+CLAUDE.md already and both found again anyway. `.conflict-list` sets
+`display:grid`, which out-ranks `[hidden]`, so the unplaced list rendered open
+— the conflicts list had an `#id[hidden]` rule and the new one did not. And
+the compact `.gc-row` grid crushed its name column to one character at a
+container width no media query sees: the row is in a column between a rail and
+a sidebar, so the width that decides is the card's. Fixed with a container
+query (`@container`, with the media query kept as a fallback) and by dropping
+`overflow-wrap:anywhere`, which lets a column's min-content width fall to a
+single character.
+
 ## Conventions
 
 - Match the surrounding style in `app.py` — it is dense and compact in places;
