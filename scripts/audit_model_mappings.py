@@ -13,6 +13,10 @@ wrong rather than merely odd.
 It writes nothing by default, and `--revert` is the only thing here that
 writes. There is deliberately no "fix it" mode: deciding a mapping is wrong is
 a judgement, and the rows to undo are named on the command line one at a time.
+A revert takes the mapping OFF and suggests nothing in its place: it happens
+because somebody decided that mapping is wrong, and offering the student a
+one-tap Yes to the same wrong component is the same bug wearing a question
+mark.
 
 **It asks the real functions.** `_split_total_from_parts` and
 `_aggregate_component` are called, never restated, so the double-count check
@@ -89,6 +93,38 @@ def _rarely_graded(name):
     return [p for p in _RARELY_GRADED if (" %s " % p) in low or p in low]
 
 
+def revert_row(nx, row):
+    """Undo one model-applied mapping. Returns (done, what happened).
+
+    A function rather than four lines inside `main()` so a test can call the
+    real decision: `tests/test_unplaced_grade_items.py` pins that a revert
+    suggests NOTHING, and a test that restated these lines would pin its own
+    copy of them.
+
+    Three refusals and one action:
+
+      * a student's own decision is never undone by a script;
+      * a row the string tiers placed was not the model's to give up;
+      * and the mapping comes OFF, with nothing offered in its place. A
+        revert happens because somebody decided that mapping is wrong, and
+        `suggested_to` renders as a one-tap "Yes -- it is Labs" beside the
+        item, which is the same wrong answer wearing a question mark.
+
+    What stops the model proposing it again is the rule, not a flag:
+    `_component_is_buried_in_item` refuses Pre-Lab Quiz -> Labs outright
+    unless the outline says so in its own words.
+    """
+    if row.map_source in nx._STUDENT_DECIDED_MAP:
+        return False, "left alone: the student settled it (%s)" % row.map_source
+    if row.map_source != "model":
+        return False, "left alone: not model-applied (%s)" % row.map_source
+    was = row.mapped_to
+    row.suggested_to = ""
+    row.mapped_to = ""
+    row.map_source = "unplaced" if nx._item_must_be_placed(row) else "nofit"
+    return True, "%r -> %s, was %r" % (row.name, row.map_source, was)
+
+
 def _double_count(nx, rows):
     """Model-mapped rows in one component whose figure is an AVERAGE.
 
@@ -127,10 +163,9 @@ def main():
     parser.add_argument("--course", action="append", default=[],
                         help="Only this course code. Repeatable.")
     parser.add_argument("--revert", action="append", default=[],
-                        help="WRITES. 'user:course:item_uid' -- give back the "
-                             "mapping as a proposal the student confirms "
-                             "(map_source='unsure', the component moved into "
-                             "suggested_to). Repeatable.")
+                        help="WRITES. 'user:course:item_uid' -- take the "
+                             "mapping off and leave the item unplaced, with "
+                             "nothing suggested in its place. Repeatable.")
     parser.add_argument("--out", default="", help="Write the report here too.")
     args = parser.parse_args()
 
@@ -163,21 +198,8 @@ def main():
                 if row is None:
                     say("- **%s** no such row" % spec)
                     continue
-                # A student's own decision is never undone by a script, and a
-                # row the string tiers placed was not the model's to give up.
-                if row.map_source in nx._STUDENT_DECIDED_MAP:
-                    say("- **%s** left alone: the student settled it (%s)"
-                        % (spec, row.map_source))
-                    continue
-                if row.map_source != "model":
-                    say("- **%s** left alone: not model-applied (%s)"
-                        % (spec, row.map_source))
-                    continue
-                was = row.mapped_to
-                row.suggested_to = (was or "")[:255]
-                row.mapped_to = ""
-                row.map_source = "unsure"
-                say("- **%s** %r -> a proposal (%s)" % (spec, row.name, was))
+                _done, what = revert_row(nx, row)
+                say("- **%s** %s" % (spec, what))
             nx.db.session.commit()
             # The figure has to come off the sheet too, or the component keeps
             # the mark the reverted row put there. `release=True` is what gives
@@ -213,10 +235,30 @@ def main():
         applied = [r for r in rows if r.map_source == "model"]
         waiting = [r for r in rows if r.map_source == "unsure"]
         nofit = [r for r in rows if r.map_source == "nofit"]
+        # Two facts, so two counts. `unplaced` is also "nothing fitted", but
+        # about an item heavy enough or plainly enough an exam that leaving it
+        # there is not an answer -- those are the ones somebody has to look at.
+        unplaced = [r for r in rows if r.map_source == "unplaced"]
         say("%d rows a model has looked at: **%d applied** (`model`), %d "
             "waiting for the student (`unsure`), %d it said nothing fits "
-            "(`nofit`)." % (len(rows), len(applied), len(waiting), len(nofit)))
+            "(`nofit`), **%d unplaced and waiting on the student** "
+            "(`unplaced`)."
+            % (len(rows), len(applied), len(waiting), len(nofit),
+               len(unplaced)))
         say()
+        if unplaced:
+            say("## Unplaced, and too big to leave")
+            say()
+            for row in sorted(unplaced, key=lambda r: (r.user_id,
+                                                       r.course_full or "",
+                                                       r.name or "")):
+                weight = nx._lms_float(row.course_weight)
+                say("- **%s** (user %s): %r%s -- nothing on the scheme fitted. "
+                    "Revert/own it with `--revert %s:%s:%s`"
+                    % (row.course_full, row.user_id, row.name,
+                       "" if weight is None else " worth %g%%" % weight,
+                       row.user_id, row.course_full, row.item_uid))
+            say()
 
         # Grouped by course, because a double count is a fact about a
         # COMPONENT and cannot be seen one row at a time.

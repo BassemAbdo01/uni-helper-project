@@ -11699,6 +11699,99 @@ def _apply_selection_rules(analysis,row_map):
     return virtual
 
 
+# Function words. A name built only out of these is a piece of a sentence,
+# never the name of an assessment. Deliberately NOT a list of real component
+# words -- Nexora has no such list and an outline may call a component
+# anything at all; the test is that SOMETHING in the name carries meaning.
+_FUNCTION_WORDS = frozenset((
+    "an", "and", "are", "as", "at", "be", "best", "but", "by", "each",
+    "for", "from", "highest", "in", "is", "it", "its", "of", "on", "or",
+    "out", "per", "the", "their", "them", "this", "to", "top", "was", "were",
+    "with", "your",
+))
+
+
+def _component_name_is_readable(name):
+    """Does this name NAME something, or is it a fragment of a sentence?
+
+    PHYS 1004 came back from the pipeline with a component literally called
+    `out of 12)` -- the tail of "Quizzes (best 10 out of 12)", split across
+    two lines somewhere upstream and filed as an assessment carrying real
+    weight. Twelve synced quizzes were then mapped into it.
+
+    This is not a wrong name, which a student can read and correct. It is a
+    name that tells them nothing, and it goes on to be the join key every
+    synced mark is matched against. The local parser already refuses it
+    (`_looks_like_grading_label`); a model answering JSON reaches none of
+    that, so the check has to live where every path passes.
+
+    Three structural signals, no vocabulary:
+
+      * a closing bracket with no opener is the tail half of something
+      * a name made only of function words names nothing
+      * a name with no letters in it at all is not a name
+
+    `_looks_like_grading_label` is NOT reused here: it rejects anything
+    containing "bonus", which is right when deciding whether a line in a PDF
+    is a grading row and wrong for a component a model has already decided
+    on -- "Bonus Quiz" is an ordinary component name.
+    """
+    raw = str(name or "").strip()
+    if not raw:
+        return False
+    if raw.count(")") > raw.count("(") or raw.count("]") > raw.count("["):
+        return False
+    words = re.findall(r"[a-z]{2,}", raw.lower())
+    return any(word not in _FUNCTION_WORDS for word in words)
+
+
+def _flag_unreadable_component_names(parsed):
+    """Say so, loudly, and change nothing else.
+
+    The weight is real even where the name is not, so dropping the component
+    would lose marks the student earned and renaming it would be Nexora
+    guessing what the outline said. Neither is available. What is available
+    is telling the student, in the one place the screen already shows what
+    the outline did not settle, and quoting the fragment back so they can
+    find the line it came from.
+
+    `unreadable_components` is a field and not only a sentence because an
+    operator has to be able to list every analysis in this state and re-read
+    them.
+    """
+    bad = []
+    for comp in parsed.get("components") or []:
+        if not isinstance(comp, dict):
+            continue
+        name = str(comp.get("name") or "").strip()
+        if name and not _component_name_is_readable(name):
+            bad.append(name)
+    if not bad:
+        # Idempotent: this runs more than once on the same model down the
+        # pipeline, and a repair between passes must be able to clear it.
+        parsed.pop("unreadable_components", None)
+        return parsed
+    parsed["unreadable_components"] = bad
+    quoted = ", ".join('"%s"' % x for x in bad[:4])
+    sentence = ("Nexora could not read the name of %s in this outline (it read "
+                "%s). The weight is kept, but check the outline and rename it, "
+                "or re-read the outline, before relying on where marks are "
+                "filed." % ("a component" if len(bad) == 1
+                            else "%d components" % len(bad), quoted))
+    existing = parsed.get("ambiguities")
+    if not isinstance(existing, list):
+        existing = []
+    if not any(sentence == (x.get("description") if isinstance(x, dict) else x)
+               for x in existing):
+        existing.append({"topic": "Component name", "description": sentence})
+    parsed["ambiguities"] = existing
+    # A scheme Nexora cannot name every part of is not one it is sure about.
+    # Capped rather than zeroed: the weights may well be right.
+    if str(parsed.get("confidence") or "").lower() == "high":
+        parsed["confidence"] = "medium"
+    return parsed
+
+
 def _normalize_advanced_grading_model(parsed):
     if not isinstance(parsed,dict):
         parsed={}
@@ -11775,6 +11868,9 @@ def _normalize_advanced_grading_model(parsed):
         final_signatures.add(sig)
         deduped.append(rule)
     parsed["pass_rules"]=deduped
+    # Every path runs through here, which is why the name check sits in this
+    # function and not in one route.
+    parsed=_flag_unreadable_component_names(parsed)
     return _compile_pass_rules(parsed)
 
 
@@ -12401,6 +12497,10 @@ def _uncovered_gradebook_items(user_id,course):
                     "points":row.points,"max_points":row.max_points,
                     "displayed":row.displayed,"category_name":row.category_name,
                     "suggested":row.suggested_to or "",
+                    "course_weight":row.course_weight,
+                    # Too big, or too plainly an exam, for "nothing fits" to
+                    # be the end of it. See `_item_must_be_placed`.
+                    "must_place":_item_must_be_placed(row),
                     "unasked":row.map_source not in _MODEL_DECIDED_MAP})
     return sorted(out,key=lambda x:str(x["name"]).lower())
 
@@ -14736,6 +14836,9 @@ def _analyze_outline_row(user_id, course, row, guessed, auto=False):
     profile.updated_at=datetime.utcnow()
     # A confirmed new outline fully replaces the previous calculator. Never mix two courses/outlines.
     GradeEntry.query.filter_by(user_id=user_id,course_full=course).delete(synchronize_session=False)
+    # The scheme a model said "nothing fits" about has just been replaced, so
+    # the question is open again. The student's own answers are untouched.
+    _reopen_model_decided_mappings(user_id,course)
     sync_components=list(parsed.get('input_components') or clean)
     existing_keys={re.sub(r'[^a-z0-9]+',' ',str(c.get('name') or '').lower()).strip() for c in sync_components}
 
@@ -16911,6 +17014,39 @@ def _outline_names_the_item(source_text, *names):
     return ""
 
 
+def _component_is_buried_in_item(item_name, component_name):
+    """The component's name sits INSIDE the item's, words on either side.
+
+    "Pre-Lab Quiz" against a component called "Labs": `lab` is in the middle
+    of `pre lab quizz`, with a word in front of it and a word behind it.
+    `_stems_match` refuses that on purpose -- a word in FRONT changes the
+    assessment, and a substring test once answered a lab requirement with a
+    Pre-Lab Quiz mark, showing a student with no lab marks "Labs 16/16".
+
+    A model proposing the same pairing is not adding information the string
+    tiers lacked; it is overturning the rule that exists because of that bug.
+    So this is checked before the proposal is stored at all -- the item is
+    not even OFFERED as that component. The only thing that can license it is
+    the outline saying so in its own words, which is what
+    `_outline_names_the_item` reads and the one evidence a model does not
+    supply itself.
+
+    Buried means strictly buried. A component's name at either END of the
+    item's is the ordinary case the three tiers are built for: "Assignment 3
+    Part B" is an Assignment, and "Final Exam Makeup" starts with the
+    component it belongs to.
+    """
+    item = [x for x in _assessment_stem(item_name).split() if x]
+    comp = [x for x in _assessment_stem(component_name).split() if x]
+    if not comp or len(item) <= len(comp) + 1:
+        return False
+    for start in range(1, len(item) - len(comp)):
+        if all(_same_token(x, y) for x, y in
+               zip(item[start:start + len(comp)], comp)):
+            return True
+    return False
+
+
 def _propose_grade_mappings(user_id, course):
     """Put the leftover grade items to a model, once each.
 
@@ -16948,11 +17084,20 @@ def _propose_grade_mappings(user_id, course):
             continue
         asked += 1
         if not component:
-            row.map_source = "nofit"
+            row.map_source = "unplaced" if _item_must_be_placed(row) else "nofit"
             row.suggested_to = ""
             continue
         match = keys.get(_grade_key(component))
         if not match:
+            continue
+        if _component_is_buried_in_item(row.name, match) and not _outline_names_the_item(
+                source_text, row.name, row.category_name):
+            # "Pre-Lab Quiz" is not one of the Labs, and the string tiers
+            # already refused it for that reason. A model saying otherwise is
+            # overturning a safety rule rather than adding information, so it
+            # is not even offered -- see `_component_is_buried_in_item`.
+            row.map_source = "unplaced" if _item_must_be_placed(row) else "nofit"
+            row.suggested_to = ""
             continue
         if sure and not _outline_names_the_item(source_text, row.name,
                                                 row.category_name):
@@ -17027,6 +17172,9 @@ def map_synced_grade(course_code):
             return jsonify({"error": "There is no component called that on this course."}), 400
         row.mapped_to = match[:255]
         row.map_source = "student"
+    # A model's guess is spent once the student has answered. Leaving it
+    # behind is a proposal attached to a settled row.
+    row.suggested_to = ""
     db.session.commit()
     _apply_synced_grades(current_user.id, course, row.origin or "brightspace",
                          release=True)
@@ -17599,8 +17747,70 @@ _STUDENT_DECIDED_MAP = ("student", "skip")
 # in: a student's answer is final, while a model's is preserved only for as
 # long as the component it named is still on the scheme. These are kept across
 # a sync because re-deciding them would re-ask the model every half hour, and
-# because 'unsure' and 'nofit' are the record that the question was put at all.
-_MODEL_DECIDED_MAP = ("model", "unsure", "nofit")
+# because 'unsure', 'nofit' and 'unplaced' are the record that the question
+# was put at all.
+_MODEL_DECIDED_MAP = ("model", "unsure", "nofit", "unplaced")
+
+# A mark too big, or too plainly an exam, for "nothing fits" to be the end of
+# it. ELEC 2607 filed a 50% Final Exam and two 20% midterms as `nofit`: the
+# model was asked, said nothing on the scheme matched, and Nexora recorded
+# that as settled. 90% of the course then sat outside the grade with nobody
+# told. `nofit` is a reasonable answer about an orientation quiz worth
+# nothing; it is never a reasonable answer about the final.
+#
+# So the model's "nothing fits" is kept -- it is still the record that the
+# question was asked, and re-asking costs quota -- but it is recorded as
+# `unplaced`, which means exactly: a model looked, nothing fitted, and this
+# is too important to leave at that, so the STUDENT is asked.
+GRADE_ITEM_MUST_PLACE_WEIGHT = 5.0
+# Only words that name an assessment of the whole course, never a topic. The
+# list is deliberately short and the direction it errs in is the safe one:
+# a word added here shows a student one more row, and a word left out files
+# one more row away silently.
+_MAJOR_ASSESSMENT_RE = re.compile(
+    r"\b(?:final|finals|midterm|midterms|mid-?term|exam|exams|examination|"
+    r"examinations|test|tests)\b", re.I)
+
+
+def _item_must_be_placed(row):
+    """Is "nothing fits" an acceptable last word about this grade item?
+
+    Two signals, either one enough, because the two failure modes are not
+    symmetric. A heavy item filed away silently costs the student the grade;
+    a light item shown needlessly costs them a line on a page.
+    """
+    weight = _lms_float(getattr(row, "course_weight", None))
+    if weight is not None and weight >= GRADE_ITEM_MUST_PLACE_WEIGHT:
+        return True
+    return bool(_MAJOR_ASSESSMENT_RE.search(str(getattr(row, "name", "") or "")))
+
+
+def _reopen_model_decided_mappings(user_id, course):
+    """A model's "nothing fits" was about a scheme that no longer exists.
+
+    `nofit` and `unplaced` are recorded so the same question is not put to a
+    model twice -- that is quota, and it is right while the scheme is the
+    scheme the model was shown. A re-analysis replaces it. An item nothing
+    fitted may fit perfectly now, and leaving the old answer in place makes
+    `nofit` permanent: the question would never be asked again for the rest
+    of the degree.
+
+    A proposal (`unsure`) goes the same way, because `suggested_to` names a
+    component off the old scheme. What is NOT touched is anything the
+    student settled -- `_STUDENT_DECIDED_MAP` is an answer they gave, and a
+    re-read of the outline is not a reason to ask them again -- nor a
+    mapping a model APPLIED, which `_map_survives_a_sync` already retires on
+    the next sync if the component it named has gone.
+
+    Returns how many rows were reopened; it does not commit.
+    """
+    rows = (SyncedGrade.query.filter_by(user_id=user_id, course_full=course)
+            .filter(SyncedGrade.map_source.in_(("nofit", "unplaced", "unsure")))
+            .all())
+    for row in rows:
+        row.map_source = "none"
+        row.suggested_to = ""
+    return len(rows)
 
 
 def _map_survives_a_sync(stored, component_keys):
@@ -18825,6 +19035,10 @@ def _synced_grade_panel(user_id, course):
             # a Gemini call on every visit.
             "suggested": row.suggested_to or "",
             "unasked": (row.map_source or "none") not in _MODEL_DECIDED_MAP,
+            # An item a model declined that is too heavy, or too plainly an
+            # exam, to leave at that. The question moves to the student
+            # rather than being recorded as settled. See `_item_must_be_placed`.
+            "must_place": _item_must_be_placed(row),
             "conflict": row.conflict or "",
             "is_bonus": bool(row.is_bonus),
             "excluded": bool(row.excluded),
