@@ -1,0 +1,60 @@
+{# What Nexora says about ITSELF on a Grades screen, in one place.
+
+   There are two Grades screens -- the workspace's Grades tab and
+   `grade_calculator.html`, which is both the rail's Grades overview and the
+   calculator -- and `_railnav.html` is the precedent: a thing that must be
+   the same on both lives in one file, because the copy per page is how the
+   two came to differ. `static/nexora-standing.js` is the display rule for
+   the FIGURE; this is the display rule for the claim around it.
+
+   Three parts, and they are three different promises:
+
+   * the PERMANENT line, under the grade, on every course, always. It never
+     goes away and has no dismiss, because it is not news -- it is what the
+     number is.
+   * the FIRST-VISIT notice, once per account (`User.grades_notice_done`),
+     dismissible. Shown on whichever Grades screen the student opens first.
+   * REPORT A MISTAKE, always available. A student who has found Nexora wrong
+     is the most valuable person using it, and the report carries the course
+     so it can become a regression test.
+
+   Calm, not red: `.trust-*` uses the ordinary neutral surface. A warning
+   colour here would say "something is wrong with THIS course", which is a
+   claim about their grade and not about Nexora.
+
+   Needs `grades_trust` in the context (`_grades_trust(user_id, course)`),
+   and `trust_course` where the screen is about one course. #}
+{% if not grades_trust.notice_done %}
+<section class="trust-notice" id="gradesFirstNotice" role="note">
+  <p>{{ grades_trust.notice }}</p>
+  <button type="button" class="trust-dismiss" id="gradesNoticeOk">Got it</button>
+</section>
+{% endif %}
+{# `trust_has_grade` false means there is no calculation on this screen to
+   qualify -- a course with no outline has no scheme, so "calculated by
+   Nexora from your outline" would be describing something that has not
+   happened. The report link stays, because a student with no grade where
+   they expected one has the most useful thing to tell us. #}
+<p class="trust-line">{% if trust_has_grade %}{{ grades_trust.disclaimer }}{% endif %}
+  <button type="button" class="trust-report" data-course="{{ trust_course or '' }}">Report a mistake</button>
+</p>
+
+<div class="trust-sheet" id="trustReportSheet" hidden>
+  <form id="trustReportForm">
+    <h4>What looks wrong?</h4>
+    {# No screenshot, no upload, no marks typed in by hand. The server reads
+       what the engine said at this moment and attaches it, because a page
+       reporting its own state reports whatever it happens to be showing --
+       including a stale render, which is the case most worth catching. #}
+    <p class="meta">Your words, plus the course and what Nexora currently
+      calculates. No screenshot and nothing else is sent.</p>
+    <textarea id="trustReportText" rows="4" maxlength="2000"
+              placeholder="My midterm is 72/85 but Nexora shows 68/85…"
+              aria-label="What looks wrong"></textarea>
+    <div class="trust-actions">
+      <button type="submit" class="action">Send</button>
+      <button type="button" class="trust-cancel">Cancel</button>
+    </div>
+    <p class="trust-status" id="trustReportStatus" role="status"></p>
+  </form>
+</div>

@@ -39,11 +39,28 @@ def student(client):
         return nexora.User.query.filter_by(email=email).first().id
 
 
-def policy(user_id, course="SYSC2310", scheme=SCHEME):
+def policy(user_id, course="SYSC2310", scheme=SCHEME, outline=None):
+    """The scheme, and optionally the outline's own words behind it.
+
+    `outline` matters because applying a model's mapping without asking needs
+    the outline to NAME the item (`_outline_names_the_item`). The default
+    names the two items the model tier is tested on, so a test about which
+    component the model picked is not silently a test about the gate.
+    """
     import json
+    if outline is None:
+        outline = ("Grading scheme. Midterm 40%. Final Exam 60%. The midterm "
+                   "is written in two parts, Mid_MCQ and Mid Last Question. "
+                   "Tutorial practices (PA Quiz) are worth no marks.")
     with nexora.app.app_context():
+        source_uid = "outline:%s" % uuid4().hex[:8]
+        nexora.db.session.add(nexora.CourseContent(
+            id=uuid4().hex, user_id=user_id, course_full=course,
+            title="Course Outline", content_type="outline",
+            source_uid=source_uid, content_text=outline))
         nexora.db.session.add(nexora.CourseOutlineProfile(
             id=uuid4().hex, user_id=user_id, course_full=course, pass_mark=50,
+            source_uid=source_uid,
             grading_json=json.dumps({"components": scheme, "input_components": scheme,
                                      "pass_mark": 50, "confirmed": True})))
         for comp in scheme:
@@ -548,3 +565,119 @@ def test_no_stored_key_passes_through_the_abbreviation_rule():
     reached only from `_same_token`."""
     assert nexora._frozen_stem("Lab 1 Assignment") == "lab assignment"
     assert nexora._frozen_stem("Laboratory") == "laboratory"
+
+
+# --------------------------------------------------------------------------
+# sure is no longer enough: the outline has to name the item
+# --------------------------------------------------------------------------
+
+def test_a_sure_answer_the_outline_never_mentions_is_only_a_proposal(
+        client, student, monkeypatch):
+    """The 54-row audit. `--propose` applied every mapping a model called
+    `sure`, and one of them filed an academic-integrity quiz into a graded
+    component -- a mark the outline never promised, dragging the component
+    down with nothing on screen to say so. Confidence is the model's opinion
+    of itself; the outline is evidence."""
+    policy(student, outline="Midterm 40%. Final Exam 60%.")
+    uid = item(student, "Academic Integrity Quiz")
+
+    applied, proposed, asked = propose(
+        monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
+    assert (applied, proposed, asked) == (0, 1, 1)
+    assert row(student, uid).mapped_to == ""
+    assert row(student, uid).map_source == "unsure"
+    # The guess is kept, because the student still has to be able to say yes.
+    assert row(student, uid).suggested_to == "Midterm"
+
+
+def test_an_item_the_outline_names_is_still_applied(client, student, monkeypatch):
+    """The gate must not turn the model tier off. ELEC2501B's "PA Quiz 1"
+    against "Tutorial Practices" is the case it exists for, and an outline
+    that names the practices is exactly the evidence that was missing."""
+    policy(student, scheme=[{"name": "Tutorial Practices", "weight": 10,
+                             "category": "assessment"},
+                            {"name": "Final Exam", "weight": 90,
+                             "category": "exam"}],
+           outline="Tutorial practices 10%, run as PA Quizzes. Final Exam 90%.")
+    uid = item(student, "PA Quiz 1")
+
+    applied, proposed, asked = propose(
+        monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
+    assert (applied, proposed, asked) == (1, 0, 1)
+    assert row(student, uid).map_source == "model"
+    assert row(student, uid).mapped_to == "Tutorial Practices"
+
+
+def test_the_category_may_be_what_the_outline_names(client, student, monkeypatch):
+    """An outline prices a CATEGORY far more often than it lists every
+    instance: "Quizzes 20%" and nothing about quiz 7."""
+    policy(student, outline="Midterm 40%. Final Exam 60%. Midterm quizzes count.")
+    with nexora.app.app_context():
+        nexora.db.session.add(nexora.SyncedGrade(
+            id=uuid4().hex, user_id=student, course_full="SYSC2310",
+            origin="brightspace", item_uid="bs:cat", name="W7Q",
+            category_name="Midterm Quizzes", grade_type="Numeric",
+            points=8.0, max_points=10.0, displayed="8 / 10"))
+        nexora.db.session.commit()
+
+    applied, _proposed, _asked = propose(
+        monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
+    assert applied == 1
+    assert row(student, "bs:cat").map_source == "model"
+
+
+def test_the_outline_is_read_as_tokens_and_never_as_a_substring():
+    """`_verify_contacts`' lesson: `value in source` passes "Lab" against
+    "Labelling" and "a.patel@" against "anita.patel@". A gate that can be
+    satisfied by a word that merely CONTAINS the item's name is not a gate."""
+    assert nexora._outline_names_the_item(
+        "Labelling exercises are not assessed.", "Lab") == ""
+    assert nexora._outline_names_the_item(
+        "Labour economics is the theme.", "Labs") == ""
+    # The closed abbreviation list is deliberate and is not a substring leak:
+    # an outline writes "Laboratory" where the grade book writes "Lab".
+    assert nexora._outline_names_the_item(
+        "Laboratory work is 40%.", "Lab") == "laboratory"
+
+
+def test_the_window_is_the_items_own_width_and_that_asymmetry_is_the_point():
+    """A LONGER item name cannot be satisfied by a shorter mention.
+
+    This is the direction the audit cared about: "Academic Integrity Quiz"
+    must not be licensed by an outline that merely says "quiz" somewhere, and
+    it is not -- the window is three words wide, so the outline has to say all
+    three. The reverse is deliberately weaker: an item called "Quiz" IS named
+    by the word "quiz", even inside a longer phrase, and refusing that would
+    only turn the gate into a second matcher that disagrees with the first.
+    """
+    assert nexora._outline_names_the_item(
+        "Quizzes are worth 20%.", "Academic Integrity Quiz") == ""
+    assert nexora._outline_names_the_item(
+        "The academic integrity quiz carries 2%.",
+        "Academic Integrity Quiz") == "academic integrity quiz"
+
+
+def test_an_instance_number_is_not_required_of_the_outline():
+    """An outline says "Quizzes 20%" and the grade book says "Quiz 3". The
+    instance number is the grade book's and requiring it would refuse every
+    numbered item, which is most of them."""
+    body = "Assignments are worth 30% in total."
+    # The answer is the outline's word as the matcher reduces it -- the stem,
+    # singular, which is the same reduction `_match_assessment` compares.
+    assert nexora._outline_names_the_item(body, "Assignment 4") == "assignment"
+    assert nexora._outline_names_the_item(body, "Assignments") == "assignment"
+
+
+def test_an_outline_nexora_cannot_read_is_not_permission(client, student,
+                                                         monkeypatch):
+    """A course whose outline text never arrived must not auto-apply
+    everything by default. "If Nexora is not sure, it says so" -- a missing
+    document is the least sure it gets."""
+    assert nexora._outline_names_the_item("", "Midterm") == ""
+    policy(student, outline="")
+    uid = item(student, "Mid_MCQ")
+
+    applied, proposed, _asked = propose(
+        monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
+    assert (applied, proposed) == (0, 1)
+    assert row(student, uid).map_source == "unsure"

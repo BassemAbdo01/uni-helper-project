@@ -61,8 +61,21 @@ Nexora Sync reads Brightspace through the session you are already signed into.
 It never asks for, sees, or stores your university password. It only reads —
 it never submits work, posts, or changes anything in your LMS.
 
+NEXORA IS NOT YOUR UNIVERSITY
+Nexora can make mistakes. Your official grade is always what your university
+and Brightspace show. Any grade Nexora calculates is worked out from your
+course outline and the marks in your LMS — check it against your official
+grades before making big decisions, and tell us if something looks wrong.
+
 Nexora is free while you study.
 ```
+
+> That last paragraph is the same promise as `GRADES_DISCLAIMER` and
+> `GRADES_FIRST_NOTICE` in `app.py`, which is what the app prints under every
+> grade and the first time a student opens a Grades screen, and what
+> `/terms` quotes. **If you change one, change all four.** A store listing
+> that claims more than the app does is the same failure as a page that
+> does, and it is the one copy nobody re-reads.
 
 ---
 

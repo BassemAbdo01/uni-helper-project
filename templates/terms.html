@@ -56,6 +56,24 @@
     right. Do not make a decision about dropping, withdrawing from, or continuing a
     course on the strength of a number Nexora showed you without checking it.
   </p>
+  {# Word for word what sits under every grade in the app and what a student
+     is shown the first time they open a Grades screen. Rendered from the
+     same two constants the app renders (`GRADES_DISCLAIMER`,
+     `GRADES_FIRST_NOTICE`), so the terms somebody agrees to and the sentence
+     above their grade cannot drift apart -- two wordings of one promise is
+     two promises, and the weaker one is the one that gets quoted back. #}
+  <p>
+    This is what Nexora shows you under every grade it calculates:
+  </p>
+  <blockquote>
+    <p>{{ grades_disclaimer }}</p>
+  </blockquote>
+  <p>
+    And the first time you open a Grades screen:
+  </p>
+  <blockquote>
+    <p>{{ grades_notice }}</p>
+  </blockquote>
 
   <h2>Using it honestly</h2>
   <p>

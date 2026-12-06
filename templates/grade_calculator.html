@@ -7,6 +7,10 @@
      definition, shared with the course workspace: the two screens showed the
      same course under the same words and one of them said "—". -->
 <script src="{{ url_for('static', filename='nexora-standing.js') }}"></script>
+<!-- The trust strip: permanent line, first-visit notice, report link. Shared
+     with the course workspace, same reason as the module above it. -->
+<link rel="stylesheet" href="{{ url_for('static', filename='nexora-trust.css') }}">
+<script src="{{ url_for('static', filename='nexora-trust.js') }}"></script>
 <style>
 /* The assessment cards need the whole page width. Sitting in a half-width
    column, only two fit per row, which is what turned five of them into a
@@ -345,6 +349,15 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     </p>
   </div>
 </div>
+
+{# The same three sentences the workspace's Grades tab carries, from the same
+   file, because this is the other Grades screen and a disclaimer worded
+   twice is two disclaimers. `trust_course` is empty here: the overview
+   prints one line over a whole term, and a report raised from it names no
+   course until the student picks one. #}
+{% with trust_course = '', trust_has_grade = True %}
+  {% include "_gradestrust.html" %}
+{% endwith %}
 
 {# The overview. This page used to open on a course picker and nothing else,
    so answering "where does my term stand" meant choosing a course, reading
@@ -856,6 +869,10 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       $('policyPanel').hidden = false;
       $('policyKicker').textContent = 'Detected grading policy';
       $('policyCourse').textContent = `${course} — does this look right?`;
+      // The trust line sits above the whole term; point its report link at
+      // the course now on screen, so a report names what the student is
+      // actually looking at.
+      if (window.NexoraTrust) window.NexoraTrust.setCourse(course);
       $('official').className = 'official';
       const preview = (err.payload || {}).preview || null;
       // On a 409 the preview sentence IS the message. Printing the server's
@@ -911,6 +928,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     $('policyPanel').hidden = false;
     $('policyKicker').textContent = 'Official result';
     $('policyCourse').textContent = `${course} — official result`;
+    if (window.NexoraTrust) window.NexoraTrust.setCourse(course);
     official = data;
     const status = data.official_status || 'INCOMPLETE';
     const box = $('official');

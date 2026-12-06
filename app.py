@@ -1183,6 +1183,13 @@ class User(db.Model, UserMixin):
     # localStorage: a student signing in on a laptop after their phone has
     # already been shown it, and clearing site data should not start it again.
     tour_done = db.Column(db.Boolean, default=False)
+    # Whether the "Nexora can make mistakes" notice has been dismissed. On the
+    # account for `tour_done`'s reason, and ONE flag for every Grades screen
+    # rather than one each: a student who has read it on the workspace has
+    # read it, and showing it again on the calculator would be the app
+    # repeating itself at the person least likely to need it twice. The
+    # permanent line under the grade is separate and never goes away.
+    grades_notice_done = db.Column(db.Boolean, default=False)
 
     # --- access ---
     # A month free from signup, no card. After that the account goes read-only
@@ -1212,6 +1219,17 @@ class Feedback(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     message = db.Column(db.Text, nullable=False)
     created_at = db.Column(db.String(40), default="")
+    # A report about a GRADE is worth more than the sentence in it, because it
+    # can become a regression test: the course names the outline and the
+    # gradebook, and `context` carries what the engine said at the moment the
+    # student disagreed with it. Without those, "my grade is wrong" is a
+    # report nobody can act on. Two columns rather than a prefix on `message`
+    # so the admin list can filter, and `kind` so ordinary feedback is still
+    # ordinary feedback.
+    kind = db.Column(db.String(20), default="general")
+    # 40 to match COURSE_CODE_MAX, which is defined below the models.
+    course_full = db.Column(db.String(40), default="")
+    context = db.Column(db.Text, default="")
 
 
 class Task(db.Model):
@@ -1843,9 +1861,17 @@ def ensure_schema_columns():
             # every query against `user` would raise, which is every page.
             "outline_sweep_at": "TIMESTAMP NULL",
             "tour_done": "BOOLEAN DEFAULT FALSE",
+            "grades_notice_done": "BOOLEAN DEFAULT FALSE",
             "sync_status": "VARCHAR(30) DEFAULT 'never'",
             "sync_message": "TEXT DEFAULT 'Not synchronized yet.'",
             "extension_token": "VARCHAR(128) DEFAULT ''",
+        },
+        "feedback": {
+            # A grade report carries the course and what the engine said, so
+            # it can become a regression test rather than a sentence.
+            "kind": "VARCHAR(20) DEFAULT 'general'",
+            "course_full": "VARCHAR(40) DEFAULT ''",
+            "context": "TEXT DEFAULT ''",
         },
         "synced_course": {
             "is_hidden": "BOOLEAN DEFAULT FALSE",
@@ -10852,6 +10878,184 @@ def tour_state():
     return jsonify({"ok": True, "tour_done": bool(current_user.tour_done)})
 
 
+# --------------------------------------------------------------- trust lines
+# Nexora reads an outline a human wrote and a gradebook a human filled in, and
+# it is wrong sometimes. Rule 1 says that if it is not sure it says so; these
+# three say the same thing about the whole screen rather than about one
+# figure, because a student can only check a number they have been told to
+# check.
+#
+# One sentence, defined on the server, printed by every Grades screen --
+# `static/nexora-standing.js` is the display rule for the FIGURE and this is
+# the display rule for the claim around it, for the same reason: two screens
+# wording a disclaimer differently is two disclaimers, and the weaker one is
+# the one a student will quote back.
+GRADES_DISCLAIMER = ("Calculated by Nexora from your outline and %s. Check it "
+                     "against your official grades before making big "
+                     "decisions.")
+GRADES_FIRST_NOTICE = ("Nexora can make mistakes. Your official grade is "
+                       "always what your university and %s show. If something "
+                       "looks wrong, tell us.")
+_GRADES_NO_LMS = "the marks you entered"
+
+
+def _student_lms_label(user_id, course=None):
+    """What to call where this student's marks came from.
+
+    Bassem's wording says "Brightspace", which is right for most of Nexora's
+    students and false for every Canvas one -- and a disclaimer that names the
+    wrong system is the kind of small wrongness that costs the whole sentence
+    its credibility. So the name is read off the rows, the same way
+    `_grade_source_label` reads it for the conflict strip, and a student with
+    nothing synced is told the truth instead: the marks are their own.
+
+    One DISTINCT query. `course=None` is the account-wide answer, which is
+    what the Grades overview needs because it prints one line over many
+    courses.
+    """
+    query = db.session.query(SyncedGrade.origin).filter_by(user_id=user_id)
+    if course:
+        query = query.filter_by(course_full=course)
+    seen = sorted({str(row[0] or "").strip().lower()
+                   for row in query.distinct().all()} - {""})
+    if not seen:
+        return ""
+    if len(seen) == 1:
+        return _GRADE_ORIGIN_LABELS.get(seen[0], seen[0].title())
+    return "your LMS"
+
+
+def _grades_trust(user_id, course=None):
+    """Everything the trust strip needs, in the shape both screens read."""
+    label = _student_lms_label(user_id, course)
+    return {
+        "lms": label,
+        "disclaimer": GRADES_DISCLAIMER % (label or _GRADES_NO_LMS),
+        # A student with no synced marks has no LMS to be told to check, so
+        # the notice names their university alone rather than inventing one.
+        "notice": GRADES_FIRST_NOTICE % (label or "your university's own site"),
+        "notice_done": bool(getattr(current_user, "grades_notice_done", False)),
+    }
+
+
+@app.route("/api/grades-notice", methods=["POST", "DELETE"])
+@login_required
+def grades_notice_state():
+    """POST dismisses the first-visit Grades notice; DELETE arms it again.
+
+    `/api/tour`'s shape, deliberately: one flag on the account rather than in
+    `localStorage`, so signing in on a second device does not show it twice
+    and clearing site data does not start it again. GET is not allowed -- a
+    state-changing GET is forgeable, and a prefetch would spend the one time
+    this is ever shown.
+    """
+    current_user.grades_notice_done = request.method == "POST"
+    db.session.commit()
+    return jsonify({"ok": True,
+                    "grades_notice_done": bool(current_user.grades_notice_done)})
+
+
+GRADE_REPORT_MAX = 2000
+
+
+@app.route("/api/grades/report", methods=["POST"])
+# Deliberately generous: this is the one route a student uses when Nexora has
+# already let them down, and a rate limit that eats the second attempt would
+# lose the report that explains the first. Enough to stop a script writing
+# rows all night, and nothing tighter.
+@limiter.limit("20 per hour; 60 per day")
+@login_required
+def report_grade_mistake():
+    """"This number is wrong" -- with enough beside it to rebuild the case.
+
+    A report that is only a sentence cannot become a test. The course names
+    the outline and the gradebook, and `context` is what the engine SAID at
+    the moment the student disagreed with it, read here on the server rather
+    than accepted from the page: a client that reports its own state reports
+    whatever it has, including a stale render, and the figure in dispute is
+    exactly the one that must not be taken on trust.
+
+    No screenshot, nothing uploaded, no mark values beyond what Nexora itself
+    computed -- the student's own words are the only free text.
+    """
+    data = request.get_json(silent=True) or {}
+    message = str(data.get("message") or "").strip()[:GRADE_REPORT_MAX]
+    if not message:
+        return jsonify({"error": "Tell us what looks wrong."}), 400
+    course = _normalize_course_code(str(data.get("course") or ""))
+    context = {"course": course}
+    if course:
+        try:
+            result, error = _compute_official_result(current_user.id, course,
+                                                     preview=True)
+            if error:
+                context["engine_error"] = str(error)[:200]
+            else:
+                # The verdict and what it rests on. Not the marks: a report
+                # does not need to carry a student's grades to be actionable,
+                # and this row is read by a human.
+                context.update({
+                    "status": (result or {}).get("official_status"),
+                    "official_grade": (result or {}).get("official_grade"),
+                    "current_on_completed": (result or {}).get("current_on_completed"),
+                    "completed_weight": (result or {}).get("completed_weight"),
+                    "mode": (result or {}).get("mode"),
+                    "weights_suspect": bool((result or {}).get("weights_suspect")),
+                })
+                # On a multi-option course the headline figure is per
+                # SCHEME -- `current_on_completed` is null and the standing
+                # the student is disputing lives in `options`. A report that
+                # dropped it would be missing the one number in question.
+                context["options"] = [
+                    {"option_name": o.get("option_name"),
+                     "eligible": bool(o.get("eligible")),
+                     "standing": o.get("standing"),
+                     "counted_weight": o.get("counted_weight")}
+                    for o in ((result or {}).get("options") or [])
+                    if isinstance(o, dict)]
+                rows = (result or {}).get("component_rows") or []
+                context["components"] = [
+                    {"name": r.get("name"), "percent": r.get("percent"),
+                     "pending": bool(r.get("pending")),
+                     "based_on": r.get("based_on"), "of": r.get("of")}
+                    for r in rows if isinstance(r, dict)]
+                context["ambiguities"] = (result or {}).get("ambiguities") or []
+        except Exception as exc:                                 # noqa: BLE001
+            # A report about a broken screen must not be lost because the
+            # screen is broken. The sentence is what matters; the context is
+            # a bonus, and saying why it is missing is better than dropping
+            # the whole report.
+            db.session.rollback()
+            context["context_failed"] = type(exc).__name__
+        # The PROFILE's title first: it records the document the student
+        # confirmed, and it outlives the content row, which a re-sync can
+        # replace. Falling back the other way round would name whatever is
+        # on file now rather than what the policy was read from.
+        profile = CourseOutlineProfile.query.filter_by(
+            user_id=current_user.id, course_full=course).first()
+        title = (profile.outline_title or "") if profile is not None else ""
+        if not title:
+            row = _outline_row_for(current_user.id, course, profile=profile)
+            title = (row.title or "") if row is not None else ""
+        context["outline_title"] = title
+        try:
+            context["confirmed"] = bool(
+                profile is not None
+                and (json.loads(profile.grading_json or "{}")
+                     or {}).get("confirmed"))
+        except ValueError:
+            # Unparseable stored analysis is itself worth reporting, and is
+            # no reason to lose the student's sentence.
+            context["confirmed"] = None
+    db.session.add(Feedback(
+        user_id=current_user.id, message=message, kind="grade",
+        course_full=course[:40],
+        context=json.dumps(context, ensure_ascii=False, default=str)[:20000],
+        created_at=datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")))
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
 DAY_NOTE_MAX = 40            # per day, loud rather than silent
 
 
@@ -11182,6 +11386,11 @@ def course_workspace(course_code):
         "course_workspace.html",
         user=current_user,
         course=course,
+        # What Nexora says about itself on a Grades screen. Per COURSE here,
+        # so a Canvas course names Canvas and a Brightspace one names
+        # Brightspace -- a disclaimer that names the wrong system is the
+        # small wrongness that costs the whole sentence its credibility.
+        grades_trust=_grades_trust(current_user.id, course),
         assignments=assignments,
         synced_assignments=synced_assignments,
         synced_course=synced_course,
@@ -16656,6 +16865,52 @@ def synced_grades(course_code):
     return jsonify(_synced_grade_panel(current_user.id, _normalize_course_code(course_code)))
 
 
+def _outline_names_the_item(source_text, *names):
+    """The outline's own words for this item, or "" if it never names it.
+
+    The licence to APPLY a model's mapping without asking. `sure` is the
+    model's confidence in itself, and 54 rows went in on it alone -- including
+    an academic-integrity quiz filed into a graded component, which drags the
+    component down by a mark the outline never promised. So confidence is no
+    longer enough: the outline has to mention the item or its category, and
+    anything else is a proposal with a Yes beside it.
+
+    Checked as a TOKEN RUN and never as a substring, for `_verify_contacts`'
+    reason one table over: `value in source` passes "Lab" against "Labelling"
+    and "a.patel@" against "anita.patel@".
+
+    The comparison is `_stems_match` over `_assessment_stem`, sliding a window
+    the width of the item's own name along the outline's words -- the SAME
+    definition of "these two name one assessment" the matcher uses, rather
+    than a second one that could disagree with it. That is what carries the
+    variance an outline really has: the instance number comes off ("Quizzes"
+    in the outline, "Quiz 3" in the gradebook), the plural comes off, and
+    `lab`/`laboratory` is the closed abbreviation list. What it does NOT carry
+    is a word in front -- "quiz" does not satisfy "midterm quiz" -- which is
+    the whole reason the matcher reads token boundaries.
+
+    The window is the item's own width, so the outline has to name it and not
+    merely mention something it is a part of.
+
+    An outline Nexora has no text for answers "" -- it cannot vouch for
+    something it cannot read, and a missing document is not permission.
+    """
+    body = _assessment_stem(str(source_text or "")).split()
+    if not body:
+        return ""
+    for name in names:
+        want = _assessment_stem(str(name or ""))
+        words = want.split()
+        if not words:
+            continue
+        width = len(words)
+        for start in range(0, len(body) - width + 1):
+            window = " ".join(body[start:start + width])
+            if _stems_match(want, window):
+                return window
+    return ""
+
+
 def _propose_grade_mappings(user_id, course):
     """Put the leftover grade items to a model, once each.
 
@@ -16683,6 +16938,10 @@ def _propose_grade_mappings(user_id, course):
     applied = proposed = asked = 0
     rows = {str(r.item_uid): r for r in
             SyncedGrade.query.filter_by(user_id=user_id, course_full=course).all()}
+    # Read once, not per row: the licence to apply without asking is the
+    # OUTLINE naming the item, and `sure` on its own is not it.
+    outline_row = _outline_row_for(user_id, course)
+    source_text = (outline_row.content_text or "") if outline_row is not None else ""
     for uid, (component, sure) in answers.items():
         row = rows.get(str(uid))
         if row is None or row.map_source in _STUDENT_DECIDED_MAP or row.mapped_to:
@@ -16695,6 +16954,13 @@ def _propose_grade_mappings(user_id, course):
         match = keys.get(_grade_key(component))
         if not match:
             continue
+        if sure and not _outline_names_the_item(source_text, row.name,
+                                                row.category_name):
+            # Sure, but the outline never mentions it. That is a proposal,
+            # not a mapping: the figure does not move until the student says
+            # so. `suggested_to` and `mapped_to` are two columns because
+            # these are two facts.
+            sure = False
         if sure:
             row.mapped_to = match[:255]
             row.map_source = "model"
@@ -19578,6 +19844,9 @@ def grade_calculator():
     # The calculator converts a running total into a letter, so it needs the
     # student's own scale rather than a hardcoded one.
     return render_template("grade_calculator.html",
+                           # Account-wide: this screen prints one line over a
+                           # whole term, so it cannot name one course's LMS.
+                           grades_trust=_grades_trust(user_id),
                            grading_scale=_get_user_grading_scale(user_id),
                            overview=overview, overview_term=overview_term,
                            course_terms=course_terms,
@@ -21106,7 +21375,12 @@ def save_timezone():
 def terms():
     """Public, like /privacy: Stripe and the app stores both link to it, and
     someone deciding whether to pay reads it before they have an account."""
-    return render_template("terms.html", updated="4 September 2026")
+    # The same two sentences the Grades screens carry, from the same
+    # constants, so the terms a student agrees to and the line above their
+    # grade cannot drift apart. No account here, so the LMS is generic.
+    return render_template("terms.html", updated="6 December 2026",
+                           grades_disclaimer=GRADES_DISCLAIMER % "your LMS",
+                           grades_notice=GRADES_FIRST_NOTICE % "your LMS")
 
 
 @app.route("/healthz")

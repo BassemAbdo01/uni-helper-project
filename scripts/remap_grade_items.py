@@ -173,6 +173,16 @@ def main():
         reasons = {}
         total = {"rows": 0, "gained": 0, "changed": 0, "cleared": 0,
                  "kept": 0, "unmapped": 0}
+        # `total` is accumulated from `_remap_grade_items`, which is the four
+        # STRING tiers and runs BEFORE the model is asked anything. So a row a
+        # model placed never reached `total["gained"]`, and the headline read
+        # "0 gained" beside "54 applied" further down -- one report
+        # contradicting itself about one run. Counted here instead, because
+        # they are two different facts: folding them into one number would
+        # hide which tier did the work, which is the thing worth knowing
+        # before trusting 54 mappings nobody has seen.
+        model_applied = 0
+        model_suggested = 0
         for index, (user_id, course) in enumerate(pairs):
             if args.limit and index >= args.limit:
                 break
@@ -229,6 +239,8 @@ def main():
                 else:
                     if asked:
                         asked_courses += 1
+                        model_applied += applied
+                        model_suggested += suggested
                         proposals.append({"user_id": user_id, "course": course,
                                           "applied": applied,
                                           "suggested": suggested, "asked": asked})
@@ -245,7 +257,8 @@ def main():
                  # The tense is not decoration. Under --apply this has already
                  # happened, and a report that says "would" about a write it
                  # has just made is the app claiming something that is not so.
-                 "%d item rows seen. %d %s a mapping, %d %s to a different "
+                 "%d item rows seen. Of the four STRING tiers: %d %s a "
+                 "mapping, %d %s to a different "
                  "component, %d %s one, %d were left alone because the student "
                  "or a model had settled them, %d are still not covered by any "
                  "component."
@@ -266,6 +279,21 @@ def main():
                  "decides whether it may be written -- a mark the student typed is",
                  "a conflict and is left exactly as it was.",
                  ""]
+        # Beside the figure it appeared to contradict, not only in the section
+        # further down. Printed whenever --propose ran, zeros included: "the
+        # model was asked about nothing" and "the model placed nothing" are
+        # different answers, and a line that appears only on a non-zero result
+        # cannot tell them apart.
+        if args.propose:
+            lines += ["A model was then asked about %d %s. It placed **%d** rows "
+                      "no string rule could reach%s and left **%d** as proposals "
+                      "waiting on the student -- listed per course below."
+                      % (asked_courses,
+                         "course" if asked_courses == 1 else "courses",
+                         model_applied,
+                         "" if write else " (dry run: nothing was written)",
+                         model_suggested),
+                      ""]
         if reasons:
             lines += ["## Why %d courses have no scheme to map onto" % no_scheme, "",
                       "Each state wants something different done about it, so they are",

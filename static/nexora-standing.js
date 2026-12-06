@@ -56,14 +56,31 @@
       var values = live.map(function (o) { return Number(o.standing); });
       var lo = Math.min.apply(null, values);
       var hi = Math.max.apply(null, values);
+      /* How much of the course the figure rests on, in the same words the
+         single-scheme branch uses. A percentage with no share beside it is
+         the number a student mistakes for their transcript, and the two
+         branches said it differently -- one stated the share and one did
+         not, on the same screen in the same size. Where the eligible schemes
+         count different amounts, the share is a range too. */
+      var weights = live.map(function (o) { return Number(o.counted_weight); })
+        .filter(function (w) { return w > 0; });
+      var share = '';
+      if (weights.length) {
+        var wlo = Math.min.apply(null, weights);
+        var whi = Math.max.apply(null, weights);
+        share = (whi - wlo) < 0.5 ? wlo.toFixed(0) + '%'
+                                  : wlo.toFixed(0) + '–' + whi.toFixed(0) + '%';
+      }
       return {
         value: (hi - lo) < 0.005 ? lo.toFixed(2) + '%'
                                  : lo.toFixed(2) + '–' + hi.toFixed(2) + '%',
-        line: live.length === 1
-          ? 'Your average so far under '
-            + escText(live[0].option_name || 'your grading scheme') + '.'
-          : 'Your average so far, across the grading schemes you are still '
-            + 'eligible for.',
+        line: (live.length === 1
+          ? 'Your average under '
+            + escText(live[0].option_name || 'your grading scheme')
+          : 'Your average across the grading schemes you are still eligible '
+            + 'for')
+          + (share ? ', over the ' + share + ' of the course that has been '
+                   + 'marked.' : '.'),
       };
     }
 
@@ -119,8 +136,16 @@
     }
     if (!note) return 'Enter the remaining marks to get an official result.';
     if (d && d.mode === 'multiple_options') {
-      return note.line + ' This is not your official grade — the schemes '
-        + 'below show what each one is still waiting on.';
+      /* It used to end "the schemes BELOW show what each one is still
+         waiting on". The scheme cards are not below any more -- on the
+         workspace they moved behind the "How Nexora read your outline"
+         toggle -- and a sentence that tells a student to look somewhere
+         there is nothing is rule 3 in miniature: a claim that was true when
+         written is still a false claim once the screen changes. So it names
+         no part of any page, which is also why this file takes no per-page
+         wording. */
+      return note.line + ' Not your official grade yet: which scheme applies '
+        + 'is decided once the outstanding marks are in.';
     }
     var left = Number(d && d.remaining_weight);
     return note.line + (left > 0

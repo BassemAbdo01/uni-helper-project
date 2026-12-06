@@ -410,4 +410,54 @@ CASES = [
             "uncovered_items": ["Labelling Exercise"],
         },
     },
+    {
+        "slug": "an_integrity_task_is_not_one_of_the_assignments",
+        "title": "An academic-integrity declaration against an Assignments "
+                 "component",
+        "course": "NAME1012A",
+        # The other direction of the `Pre-Lab Quiz` rule, and the shape a real
+        # biology gradebook publishes: an integrity or plagiarism declaration
+        # the student has to complete, published under the name of the thing
+        # the outline actually prices. `_stems_match` refuses it because the
+        # test is a PREFIX on a token boundary and never containment --
+        # "assignment" sits inside "academic integrity assignment", and the
+        # words in FRONT of it are what the assessment IS.
+        #
+        # The teeth: this case went red with containment in place of
+        # `_stems_match`, which is `GRADE_RULES=legacy`'s rule and was the
+        # shipped one. The quiz row is the second half of the shape and
+        # reaches no component under either rule -- it is here because a
+        # declaration is usually published beside one, not to pin anything.
+        #
+        # Deliberately uncategorised. Where the gradebook itself files the
+        # declaration inside the graded category, the category tier does count
+        # it, and that is Brightspace's own statement about where it belongs;
+        # only the student's yes or no can overrule that, which is why no word
+        # list for "integrity" exists anywhere in `app.py` -- the one in
+        # `scripts/audit_model_mappings.py` only ever reports. A model's SURE
+        # answer cannot do it either: see `_outline_names_the_item`.
+        "analysis": scheme([{"name": "Assignments", "weight": 30,
+                             "category": "assignment"}, _final(70)]),
+        "definitions": [
+            definition(1, "Assignment 1", category=0, weight=None, max_points=10.0),
+            definition(2, "Assignment 2", category=0, weight=None, max_points=10.0),
+            definition(3, "Academic Integrity Assignment", category=0,
+                       weight=None, max_points=10.0),
+            definition(4, "Academic Integrity Quiz", category=0, weight=None,
+                       max_points=10.0),
+            definition(9, "Final Exam", category=0, weight=None, max_points=100.0),
+        ],
+        "values": [value(1, 9.0, 10.0), value(2, 7.0, 10.0),
+                   value(3, 10.0, 10.0), value(4, 10.0, 10.0)],
+        # (90 + 70) / 2. Counting the declaration is (90 + 70 + 100) / 3 =
+        # 86.67 -- a student told they are six points better off than they are
+        # because they agreed not to plagiarise.
+        "expect": {
+            "components": {"Assignments": {"percent": 80.0, "pending": False,
+                                           "based_on": 2, "of": 2},
+                           "Final Exam": {"percent": None, "pending": True}},
+            "uncovered_items": ["Academic Integrity Assignment",
+                                "Academic Integrity Quiz"],
+        },
+    },
 ]

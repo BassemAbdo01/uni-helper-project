@@ -421,4 +421,51 @@ CASES = [
             "completed_weight": 90.0,
         },
     },
+    {
+        "slug": "a_part_the_gradebook_prices_is_not_a_part",
+        "title": "Three quizzes out of 10, 20 and 30 where 10 + 20 = 30",
+        "course": "AGGR1016A",
+        # `_split_total_from_parts`'s second condition, which is the one doing
+        # the dangerous work. Its first and third conditions are BOTH met
+        # here: the maxima sum exactly (10 + 20 = 30) and the marks sum
+        # exactly too (8 + 14 = 22). On arithmetic alone this is
+        # indistinguishable from a midterm published as two parts and a
+        # total, and reading it that way throws two real quizzes away.
+        #
+        # What separates them is that the gradebook PRICES each of these. A
+        # part of one assessment is not priced -- its total carries the
+        # weight -- and an instance of a group is. So the split stands down
+        # and the three average, which is the answer three equally weighted
+        # quizzes have.
+        #
+        # This is also the shape `scripts/audit_model_mappings.py` reports
+        # rather than decides: a genuine parts-and-total course looks exactly
+        # like this once Brightspace puts a weight on one part, and nothing
+        # in the payload separates them. It flags that for the student
+        # instead of guessing, and no rule in `app.py` reads the word
+        # "total".
+        "analysis": scheme([{"name": "Quizzes", "weight": 30, "category": "quiz"},
+                            _final(70)]),
+        "definitions": [
+            definition(1, "Quiz 1", category=1, weight=33.33, max_points=10.0),
+            definition(2, "Quiz 2", category=1, weight=33.33, max_points=20.0),
+            definition(3, "Quiz 3", category=1, weight=33.34, max_points=30.0),
+            definition(9, "Final Exam", category=2, weight=100, max_points=100.0),
+        ],
+        "values": [value(1, 8.0, 10.0), value(2, 14.0, 20.0), value(3, 22.0, 30.0)],
+        "categories": [category(1, "Quizzes", 30), category(2, "Final Exam", 70)],
+        # (80 + 70 + 73.3333) / 3 = 74.4444.  Treating Quiz 3 as the total is
+        # 73.33 off ONE item, which is why `based_on` is pinned beside the
+        # figure: the two numbers are close and the two readings are not.
+        "expect": {
+            "components": {
+                "Quizzes": {"percent": 74.44, "pending": False,
+                            "based_on": 3, "of": 3},
+                "Final Exam": {"percent": None, "pending": True},
+            },
+            "current_on_completed": 74.44,
+            "completed_weight": 30.0, "remaining_weight": 70.0,
+            "uncovered_items": [],
+        },
+    },
 ]

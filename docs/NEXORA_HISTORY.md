@@ -5018,6 +5018,177 @@ Steps point at `data-tour="nav-*"` hooks on the rail rather than at `href`
 strings. A step whose target is missing is dropped rather than lighting an
 empty rectangle, which is the normal case on a fresh account.
 
+## A model's confidence is not permission
+
+2026-12-06. `scripts/remap_grade_items.py --apply --propose` applied 54
+mappings the string tiers had refused, and the report said where in a section
+headed "What a model was asked about" and nowhere else. Bassem's question was
+the right one: *where*, and is any of it wrong.
+
+Two shapes were worth checking. SYSC2310 publishes its midterm as `Mid_MCQ
+57/60`, `Mid_Last_Question 30/30` and `Midterm_Total 87/90`; if a model mapped
+all three to the `Midterm` component the parts would be counted twice.
+`tests/test_model_mapping_safety.py` seeds exactly that and the engine returns
+87/90: `_split_total_from_parts` reads `mapped_to` and never who wrote it, so
+the aggregate rule holds whatever tier did the mapping. Flipping
+`GRADE_RULES=legacy` turns three of the five red, which is the teeth check
+that the cases pin the rule rather than the arithmetic agreeing by accident.
+
+The one shape where it does break is a part Brightspace prices itself. The
+split's second condition — no part carries a weight of its own — exists to
+stop three quizzes out of 10, 20 and 30 losing two of them, and it cannot tell
+that shape from a genuine parts-and-total course once a weight lands on one
+part. Nothing in the payload separates them, so `scripts/audit_model_mappings.py`
+reports it and the student answers; the corpus case
+`a_part_the_gradebook_prices_is_not_a_part` pins the coincidence direction,
+and went red with the condition removed (73.33% off one item instead of
+74.44% off three).
+
+BIOL1103 was the other half: integrity and plagiarism declarations published
+under the name of the thing the outline actually prices. The engine has no
+general signal that an "Academic Integrity Assignment" does not count toward
+"Assignments" — only that the name does not name the component, which
+`_stems_match`'s token boundaries already answer. The corpus case
+`an_integrity_task_is_not_one_of_the_assignments` pins it and goes red with
+containment in its place. The first draft of that case used a quiz against a
+"Quizzes" component and **passed either way**: "quizzes" stems to `quizz` and
+`quiz` is not a substring of it, so the spelling was refusing the item and the
+rule was never exercised. Where Brightspace itself files the declaration
+inside the graded category, the category tier does count it, and that is
+Brightspace's own statement about where it belongs. No word list for
+"integrity" went into `app.py`; the one in the audit script only ever reports.
+
+What did need fixing is the licence to apply. The engine has no downstream
+protection against an item the outline never mentions — a test seeds one and
+the arithmetic takes it without complaint — so the gate had to be on applying.
+`_outline_names_the_item` reuses `_stems_match` over `_assessment_stem`,
+sliding a window the width of the item's own name along the outline's words,
+and `sure` without a hit becomes `suggested_to` with a Yes button. The window
+is the item's width and not the outline's, which is deliberately asymmetric:
+the outline saying "Quizzes" covers "PA Quiz 1", and the outline saying
+nothing covers nothing. An outline Nexora has no text for returns `""`, which
+is not permission.
+
+Two of the first assertions written against it were wrong rather than the
+code: `_outline_names_the_item(body, "Lab")` returns `"laboratory"` because
+`_ABBREVIATIONS` is keyed both ways, and the stem of "Assignments" is the
+singular `assignment`.
+
+The report fix is smaller and was the loudest symptom. `total["gained"]` is
+accumulated from `_remap_grade_items`, which is the four string tiers and runs
+*before* a model is asked anything, so the headline read "0 gained" beside "54
+applied" further down — one report contradicting itself about one run. The
+two numbers are two facts and are now counted and printed as two, with the
+headline saying which tiers its figure covers.
+
+## The Grades tab is three tiers, in that order
+
+2026-12-06. The screenshot Bassem sent of SYSC2310 had, from the top: two
+scheme tables, a confirmed-grading-policy box, a row of confidence chips,
+three red paragraphs of AI notes — and the grade somewhere below all of it.
+Every one of those had been added for a good reason and the sum was unusable,
+which is rule 2 (*if a new user needs it explained, it is broken*) measured
+rather than argued.
+
+The order is now the rule. `#gradeHeadline` carries the figure at 44px with
+the "what do I need" calculator under it; the marks follow, one card per
+component with a small source tag off `GradeEntry.source` (the LMS's own name,
+"Yours (kept)" for `manual`, "Typed by you" for `''`); and everything that
+answers *how did Nexora read my outline* — the schemes, the pass rules, the
+detected logic, the weights, the editing — sits behind the single
+`#outlineDetail` toggle. Ambiguities stay outside it, as one short sentence
+each, because an ambiguity is a thing the student has to decide.
+
+Three sentences were removed outright: "read by a smaller model", "AI
+interpretation cannot be guaranteed 100% accurate", and "Nexora used
+independent fact extraction…". `scratchpad/seed_grades_tab.py` deliberately
+leaves `accuracy_notice` and `verification.passes` in the stored analysis, so
+the screenshot proves the template stopped printing them rather than the seed
+stopping supplying them.
+
+Moving the scheme cards behind the toggle made `standingLine`'s multi-option
+branch false: it ended "the schemes **below** show what each one is still
+waiting on", and there is nothing below any more. Fixed in
+`static/nexora-standing.js`, which is the one definition both grade screens
+read, and which is why it takes no per-page wording — a sentence that names a
+part of a page is a claim that was true when written and false after the next
+layout change.
+
+The second half of the report was a real gap. Typed marks beat synced ones and
+`_apply_synced_grades` records the disagreement as `SyncedGrade.conflict`
+(`typed`, `other_lms`, `kept_mine`), the server has projected it as
+`conflicts` for months, and **no screen had ever rendered it**. On SYSC2310 the
+panel that would have shown it, `#syncedBeforeOutline`, sits inside
+`{% if not outline_profile %}` and is dropped once there is an outline — which
+is right, because the outline's components replace it. So the student could not
+see that Brightspace had posted 68/85 against the 72/85 they typed.
+`#markConflicts` renders it above the marks, says plainly that nothing has
+been changed, and stays hidden when there is nothing to report.
+
+## Saying that Nexora can be wrong, on the screen where it matters
+
+2026-12-06, Bassem's. Rule 1 — *if Nexora is not sure it says so* — is about
+one figure. Every figure on a Grades screen can be individually honest while
+the page as a whole reads like a transcript, and a student can only check a
+number they have been told to check. So three sentences, and they are three
+different promises.
+
+The **permanent line** sits under the grade on every course and has no
+dismiss, because it is not news: it is what the number is. The **first-visit
+notice** is shown once per account and dismissed for good. **Report a
+mistake** is always there.
+
+They are a server constant and one Jinja include, for `_railnav.html`'s
+reason: there are two Grades screens — the workspace's Grades tab and
+`grade_calculator.html`, which is both the rail's Grades overview and the
+calculator — and a copy per page is how two screens come to differ. Two
+wordings of one promise is two promises, and the weaker one is the one that
+gets quoted back. `/terms` and `store/LISTING.md` make the same promise, so
+the constant is quoted in four places and a test fails if a reword reaches
+only some of them.
+
+Bassem's wording said "Brightspace", which is right for most of Nexora's
+students and false for every Canvas one. A disclaimer that names the wrong
+system is exactly the small wrongness that costs the whole sentence its
+credibility, so `_student_lms_label` reads the name off the rows the way
+`_grade_source_label` already did for the conflict strip, and a student with
+nothing synced is told the truth instead: the marks are their own. A course
+with no outline gets no "calculated by Nexora from your outline" line at all,
+because there is no calculation to qualify — but it keeps the report link,
+since a student with no grade where they expected one has the most useful
+thing to tell us.
+
+`User.grades_notice_done` is one flag for every Grades screen rather than one
+each, and on the account rather than in `localStorage`, both for `tour_done`'s
+reasons. `/api/grades-notice` is POST to dismiss and DELETE to re-arm, with no
+GET: a state-changing GET is forgeable, and a prefetch would spend the one
+time this is ever shown.
+
+The report is the part worth getting right. "My grade is wrong" is a sentence
+nobody can act on; the same sentence with the course, the outline title, the
+verdict, the component rows and — on a multi-option course — the per-option
+standings is a regression test somebody can write. All of it is read on the
+SERVER at the moment the report is sent, because a page that reports its own
+state reports whatever it is showing, including a stale render, and the figure
+in dispute is precisely the one that must not be taken on trust. A test sends
+`official_grade: 99.0` in the payload and asserts the stored row does not say
+so. No screenshot, nothing uploaded, no mark values — the student's own words
+are the only free text. If the engine throws while building the context the
+failure is recorded and the report is still saved: a report about a broken
+screen must not be lost because the screen is broken.
+
+Calm, not red, and that is a correctness rule rather than a taste one. A
+warning colour says "something is wrong with THIS course", which is a claim
+about the student's grade. These sentences are about Nexora.
+
+Two additive migrations: `user.grades_notice_done`, and `kind` /
+`course_full` / `context` on `feedback`. Verified the way the rules require —
+an old-shaped SQLite file built by hand, `DATABASE_URL` pointed at it by
+absolute path, `app` imported in a second process — because `db.create_all()`
+never adds a column to a table that already exists and reading the dict proves
+nothing. Existing rows survived and took the defaults, which means every
+account that already exists is shown the notice once, which is right.
+
 ## Conventions
 
 - Match the surrounding style in `app.py` — it is dense and compact in places;

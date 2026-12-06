@@ -18,5 +18,7 @@ static/nexora_uploads/
 
 # Shadow-run output. It names real courses and user ids read from the
 # production database, so it is a report to read and delete, never a file to
-# commit.
+# commit. The re-map and mapping-audit scripts write the same kind of thing.
 shadow*.md
+remap*.md
+audit*.md

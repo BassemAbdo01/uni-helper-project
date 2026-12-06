@@ -275,6 +275,10 @@ argument** — a name that matches outright is never reinterpreted.
 - **`sure` is the licence to APPLY**; anything less goes to `suggested_to` with
   a Yes button and the figure does not move. `mapped_to` and `suggested_to` are
   two columns because they are two facts.
+- **`sure` is the model's confidence in ITSELF, not permission** —
+  `_outline_names_the_item` must also find the item or its category in the
+  outline's own words (`_stems_match` over windows the width of the ITEM's
+  name), read once per course. No outline text answers `""`.
 - The select is **not** pre-selected to the proposal. `nofit` records that a
   model looked, so it is asked once whatever the answer. `ai_limit` is on
   propose and deliberately NOT on sync.
@@ -293,6 +297,15 @@ argument** — a name that matches outright is never reinterpreted.
   bounded by `--propose-max`.
 - `scripts/explain_grade_mapping.py` answers **why** an item has nowhere to go,
   per item and per component, calling the real functions. No `--apply`.
+- `scripts/audit_model_mappings.py` lists every model-applied mapping and
+  **reports, never decides**, two shapes: a possible double count (≥3 rows,
+  maxima sum, `_split_total_from_parts` declined) and "not obviously graded" —
+  **word list in the script, never in `app.py`**. `--revert
+  user:course:item_uid` refuses `_STUDENT_DECIDED_MAP` and non-`model` rows,
+  demotes to `unsure`+`suggested_to`, re-applies with `release=True`.
+- **`remap_grade_items.py`'s `gained` is the four STRING tiers only** — they run
+  before anything is proposed, so model-applied rows are a separate count,
+  stated beside it whenever `--propose` ran, zeros included.
 - `_why_no_scheme`: no outline found, found but never analysed, or analysed
   stating no components. **Confirmation is not one of those** —
   `_component_catalogue` reads the analysis either way; confirmation blocks
@@ -801,6 +814,35 @@ see the result.
 - **The page shows only what is actionable** (`applyStage()`), and **an analysis
   message renders beside the buttons that caused it** (`intakeStatus` →
   `#analysisMeta`).
+- **The Grades tab is three tiers and the ORDER is the rule**: `#gradeHeadline`
+  (grade, target, what is needed), then the marks with a source tag (`.gc-src`),
+  then everything answering "how did Nexora read my outline" behind the one
+  `#outlineDetail` toggle. **No red boxes; "read by a smaller model", the
+  accuracy disclaimer and the verification count are gone for students.**
+- **A typed mark beats a synced one, and the student must SEE the
+  disagreement** — `#markConflicts` renders the server's `conflicts` projection
+  and says nothing was changed. The synced panel is gone once there is an
+  outline, so this is the only place it appears.
+- **Every Grades screen carries the trust strip**: the permanent line under the
+  grade (never dismissible), the first-visit notice, and Report a mistake.
+  `templates/_gradestrust.html` + `static/nexora-trust.{js,css}`, included by
+  both screens — `_railnav.html`'s reason. **Calm, not red**: a warning colour
+  is a claim about THIS course.
+- **`GRADES_DISCLAIMER`/`GRADES_FIRST_NOTICE` are server constants quoted in
+  four places** — both Grades screens, `/terms` and `store/LISTING.md`. Change
+  one, change all four; `tests/test_grades_trust.py` is the teeth.
+  **`_student_lms_label` names the LMS off the rows** — "Brightspace" to a
+  Canvas student is the small wrongness that costs the sentence its
+  credibility; nothing synced says "the marks you entered".
+- **`User.grades_notice_done` is ONE flag for every Grades screen**, on the
+  account for `tour_done`'s reason. `/api/grades-notice` POST/DELETE, no GET.
+  `trust_has_grade=False` drops the calculated-by line where there is no
+  outline; the report link stays.
+- **A grade report's context is read on the SERVER** (`/api/grades/report`) —
+  a page reporting its own state reports a stale render. Course, outline
+  title, verdict, component rows and per-option standings; no screenshot, no
+  marks. A failure to compute it is recorded, never fatal: the sentence is the
+  report.
 - **The standing panel defers to the official result** for its letter and
   pass/fail colour, and holds the last official verdict during the debounce.
 - **`static/nexora-standing.js` is the display rule, loaded by both screens.**

@@ -14,6 +14,22 @@ This is the screen where a student signs off on how their grade will be
 calculated. A confident, specific claim about how carefully their outline was
 read is exactly the thing that stops someone checking the rules underneath --
 so when it is false it does the most damage of any sentence in the app.
+
+**2026-12-06: the screen now makes no such claim at all.** The first fix was
+to tell the truth about the process -- "No AI model was involved" over a
+deterministic parse, the pipeline's own sentence over a pipeline one. It was
+still Nexora describing its own machinery to someone who had asked what their
+grade was, so all of it came off the page: the accuracy notice, the
+"read by a smaller model" line, the confidence score and the
+verification-pass chip. One sentence replaces them, and it says the only
+thing a student can act on -- these are Nexora's words for their outline, so
+the outline is what to check them against.
+
+That makes the invariant here stronger and simpler, and the tests below pin
+the stronger one: whatever the provenance, the screen claims no process. A
+claim that is never made can never be the wrong one. The provenance is still
+RECORDED -- `_record_analysis_provenance` is unchanged and its own tests are
+untouched -- because a bug report needs to know which path produced a policy.
 """
 
 import json
@@ -100,8 +116,23 @@ def test_it_never_downgrades_a_truer_record():
 
 # ------------------------------------------------------------- on the screen
 
-def test_a_deterministic_policy_does_not_advertise_ai_verification(client):
-    """The reported defect, end to end."""
+PROCESS_WORDS = ("adversarial verification", "fact extraction",
+                 "policy compilation", "smaller model",
+                 "cannot be guaranteed", "Verification passes",
+                 "No AI model was involved")
+
+
+def _claims(body):
+    return [word for word in PROCESS_WORDS if word in body]
+
+
+def test_a_deterministic_policy_claims_no_process(client):
+    """The reported defect, end to end -- and the stronger answer to it.
+
+    The original fix put "No AI model was involved" here, which is true and
+    still a sentence about Nexora rather than about their grade. The screen
+    now says nothing either way, so there is no claim to get wrong.
+    """
     import app as nexora
     signup(client, "det@carleton.ca")
     with nexora.app.app_context():
@@ -111,11 +142,17 @@ def test_a_deterministic_policy_does_not_advertise_ai_verification(client):
         _profile(nexora, user.id, analysis)
 
     body = client.get("/course/SYSC2004?tab=grades").get_data(as_text=True)
-    assert AI_CLAIM not in body
-    assert "No AI model was involved" in body
+    assert not _claims(body)
 
 
-def test_a_pipeline_policy_still_says_what_it_did(client):
+def test_a_pipeline_policy_claims_no_process_either(client):
+    """The case the old sentence was TRUE of, and the one that decides this.
+
+    A true claim about three verification passes is the most tempting one to
+    keep and does the most damage: it is specific, confident and arrives at
+    the moment a student is deciding whether to check the rules underneath.
+    The notice is on the row and is not read by this screen.
+    """
     import app as nexora
     signup(client, "pipe@carleton.ca")
     with nexora.app.app_context():
@@ -128,13 +165,12 @@ def test_a_pipeline_policy_still_says_what_it_did(client):
         _profile(nexora, user.id, analysis)
 
     body = client.get("/course/SYSC2004?tab=grades").get_data(as_text=True)
-    assert AI_CLAIM in body
+    assert not _claims(body)
 
 
 def test_an_analysis_saved_before_this_existed_claims_nothing(client):
-    """Every policy already in the database has no provenance recorded. The
-    template's default has to be true of all of them, which means it can
-    describe no process at all."""
+    """Every policy already in the database has no provenance recorded, so
+    whatever this screen says has to be true of all of them."""
     import app as nexora
     signup(client, "old@carleton.ca")
     with nexora.app.app_context():
@@ -142,9 +178,10 @@ def test_an_analysis_saved_before_this_existed_claims_nothing(client):
         _profile(nexora, user.id, dict(BASE))     # no notice, no verification
 
     body = client.get("/course/SYSC2004?tab=grades").get_data(as_text=True)
-    assert AI_CLAIM not in body
-    assert "fact extraction" not in body
-    assert "Review every component and rule" in body
+    assert not _claims(body)
+    # What replaced all of it: not a description of a process, but the one
+    # thing the student can act on.
+    assert "Check it against the document" in body
 
 
 def test_an_unverified_policy_does_not_advertise_a_pass_it_never_made(client):

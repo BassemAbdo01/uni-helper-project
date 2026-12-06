@@ -14,6 +14,12 @@
    here alone, so the calculator's panel still printed a dash for the same
    course in the same minute. #}
 <script src="{{ url_for('static', filename='nexora-standing.js') }}"></script>
+{# What Nexora says about ITSELF on a Grades screen -- the permanent line, the
+   first-visit notice and the report link. Markup in
+   `templates/_gradestrust.html`, wording on the server, both loaded by this
+   screen and the grade calculator, for `nexora-standing.js`' reason. #}
+<link rel="stylesheet" href="{{ url_for('static', filename='nexora-trust.css') }}">
+<script src="{{ url_for('static', filename='nexora-trust.js') }}"></script>
   <title>{{ course }} · Nexora</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -120,7 +126,49 @@
     .official-status p.status-warn{margin-top:4px;font-weight:600;color:#E3A99B}
     .pass-rules-live{display:grid;gap:8px}.pass-rule{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border-radius:12px;background:#1E1B17;border:1px solid #8A6A2F}.pass-rule>span{font-weight:900}.pass-rule small{display:block;color:#E8A94A;margin-top:3px}.rule-pass>span{color:#7FB08A}.rule-fail>span{color:#E3A99B}.rule-pending{border-color:#4A443B}.rule-pending>span{color:#857E74}.rule-pending small{color:#B8B1A5}.calculated-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:12px}.calculated-option{padding:14px;border-radius:14px;background:#1E1B17;border:1px solid #8A6A2F}.calculated-option>div{display:flex;justify-content:space-between;gap:8px}.calculated-option>div span{font-size:9px;padding:4px 6px;border-radius:999px;background:#E8A94A}.calculated-option>b{display:block;font-size:24px;margin:10px 0 5px}/* Same reasoning as the headline: a scheme in progress knows what the student is averaging under it, and printing only "Incomplete" threw that away. */.calculated-option>b small{font-size:11px;font-weight:500;opacity:.78}.calculated-option small{color:#E8A94A}.option-calculation-details{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:6px}.option-calculation-details li{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:#EFC584}.option-calculation-details li b{color:#F6DFB8;text-align:right}.calculated-option.best-option{border-color:#E8A94A;box-shadow:0 0 0 1px #E8A94A55,0 15px 40px #8A6A2F33}
     .need-calculator{background:linear-gradient(145deg,#262218,#1E1B17)}.simple-target{grid-template-columns:minmax(200px,1fr) auto}.required-options{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}.required-options span{font-size:11px;padding:7px 9px;border-radius:999px;background:#2E2920;border:1px solid #8A6A2F}
-    @media(max-width:800px){.section-title-row{display:block}.best-policy{display:inline-block;margin-top:8px}.official-status{grid-template-columns:1fr}.mark-help{max-width:100%}.simple-target{grid-template-columns:1fr}}
+    /* TOP of the Grades tab, and the reason the tab was unusable: this was
+       the LAST section, so the grade sat under two scheme tables, a
+       confirmed-policy box, chips and three paragraphs about Nexora's own
+       pipeline. No border and no surface of its own -- it is the first thing
+       on the screen, so it does not need a box to be found, and a box here
+       plus `.official-status`' own box read as two panels. */
+    .grade-headline{margin:0 0 4px}
+    .grade-headline .official-status{margin:0;padding:20px}
+    .grade-headline .official-status>strong{font-size:44px;line-height:1.1}
+    .grade-headline .official-status>strong small{font-size:15px}
+    /* BOTTOM, behind one toggle. A summary that looks like a quiet link
+       rather than a call to action: the student who wants the audit will
+       look for it, and nobody else should be drawn into it. `list-style`
+       off on both engines, and the marker is ours so it can rotate. */
+    .outline-detail{margin-top:22px;border-top:1px solid #37322B;padding-top:6px}
+    .outline-detail>summary{cursor:pointer;padding:12px 2px;color:var(--muted,#B8B1A5);font-size:13px;list-style:none;display:flex;align-items:center;gap:9px}
+    .outline-detail>summary::-webkit-details-marker{display:none}
+    .outline-detail>summary::before{content:"›";font-size:17px;line-height:1;transition:transform .15s}
+    .outline-detail[open]>summary::before{transform:rotate(90deg)}
+    .outline-detail>summary:hover{color:#F6DFB8}
+    .outline-detail>summary:focus-visible{outline:2px solid #EFC584;outline-offset:3px;border-radius:8px}
+    /* The first child inside loses its top margin, or opening the toggle
+       pushes a 22px gap in under the summary. */
+    .outline-detail>*:not(summary):first-of-type{margin-top:8px}
+    /* Where this mark came from, on the card. Quiet: it is provenance, not a
+       status, and the student reads the NUMBER first. */
+    .gc-src{font-size:10px;letter-spacing:.06em;font-weight:800;text-transform:uppercase;padding:4px 7px;border-radius:999px;background:#2E2920;border:1px solid #4A4336;color:var(--muted,#B8B1A5)}
+    .gc-src-lms{border-color:#2F4A38;color:#8FBF9C}
+    /* The one place two sources are shown disagreeing. Not a red box: the
+       student has lost nothing and nothing is broken -- their own mark is
+       being used, which is what they asked for. */
+    .mark-conflicts{margin-top:18px;padding:16px 18px;border:1px solid #8A6A2F;border-radius:16px;background:#1E1B17}
+    .mark-conflicts h4{margin:0 0 4px}
+    .mark-conflicts .meta{margin:0}
+    .conflict-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+    .conflict-list li{padding:10px 12px;border:1px solid #37322B;border-radius:12px;background:#151310;line-height:1.5}
+    .conflict-list b{font-variant-numeric:tabular-nums}
+    .conflict-list .cf-name{display:block;font-weight:700;margin-bottom:3px}
+    /* Sentences, not chips: a chip in a grid whose last column holds prose
+       renders one word per line at widths no media query sees. */
+    .ambiguity-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:7px}
+    .ambiguity-list li{padding:9px 12px;border-left:2px solid #8A6A2F;background:#1E1B17;border-radius:0 11px 11px 0;color:#F6DFB8;line-height:1.5;font-size:13px}
+    @media(max-width:800px){.section-title-row{display:block}.best-policy{display:inline-block;margin-top:8px}.official-status{grid-template-columns:1fr}.mark-help{max-width:100%}.simple-target{grid-template-columns:1fr}.grade-headline .official-status>strong{font-size:34px}}
 
 
     .component-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}.save-state{font-size:10px;font-weight:800;padding:6px 8px;border-radius:999px;background:#2E2920;border:1px solid #8A6A2F;color:#EFC584;white-space:nowrap}.save-state.is-saved{background:#203327;border-color:#2F4A38;color:#7FB08A}.save-state.is-dirty{background:#332818;border-color:#8A6A2F;color:#EFC584}.outline-file-queue{display:grid;gap:8px;margin-top:12px}.matgroup{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 10px;padding-bottom:7px;border-bottom:1px solid #37322B}.matgroup span{font-weight:700;color:#F6DFB8;font-size:15px}.matgroup em{font-style:normal;font-size:11px;color:#E8A94A;font-family:var(--mono)}.matgroup:first-child{margin-top:4px}.matgroup.sub{margin:12px 0 6px;padding-bottom:4px;border-bottom-style:dashed}.matgroup.sub span{font-size:12px;font-weight:600;color:#C9B695}.matgroup.sub em{color:#9C8A6B}.outline-paste{margin-top:14px;display:grid;gap:6px}.outline-paste label{color:#EFC584;font-size:12px}.outline-paste textarea{width:100%;box-sizing:border-box;background:#151310;border:1px solid #8A6A2F;color:#F7F4EF;border-radius:12px;padding:11px;font:inherit;resize:vertical;min-height:84px}.outline-paste textarea:focus{outline:2px solid #E8A94A;outline-offset:1px}.queued-file{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:12px;background:#262218;border:1px solid #8A6A2F}.queued-file span{min-width:0;overflow:hidden;text-overflow:ellipsis}.queued-file small{display:block;color:#7FB08A;margin-top:3px}.queued-file button{border:1px solid #8A6A2F;background:#262218;color:#E3A99B;padding:6px 9px;border-radius:8px;cursor:pointer}.file-add-button{display:inline-flex;align-items:center;justify-content:center}.component-weight-label{display:block;color:#EFC584;font-size:12px;margin-top:6px}.course-weight-badge{min-width:72px;text-align:center;padding:9px 12px;border-radius:999px;background:linear-gradient(135deg,#B8863A,#E8A94A);border:1px solid #E8A94A;color:#F7F4EF;font-weight:800;box-shadow:0 8px 24px rgba(124,58,237,.22)}.converted-preview{margin-top:10px;padding:10px 12px;border-radius:12px;background:#151310;border:1px solid #37322B;color:#EFC584}.converted-preview strong{color:#F7F4EF}.converted-preview strong.converted-warn{color:#E3A99B}.converted-warn-note{display:block;margin-top:6px;color:#E3A99B;font-size:11px;line-height:1.5}.converted-warn-note[hidden]{display:none}.mark-expression{flex:1}.mark-expression small{display:block;color:#E8A94A;font-size:11px;margin-top:6px}.maximum-fallback{max-width:240px;transition:opacity .15s}.maximum-fallback span{line-height:1.4}.maximum-fallback.is-inactive{opacity:.35}
@@ -334,6 +382,13 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
              to the other tab. There is no other tab: the outline and the
              upload box are further down this one, so it scrolls to them. #}
           <div class="outline-required"><div class="outline-required-icon">!</div><div><strong>Course outline required</strong><p>Nexora builds the exact components, grading options and pass rules from the official outline. Analyze the one it detected, or upload the PDF.</p></div><div class="outline-required-actions"><a class="action" href="#outlineSource">Add the course outline ↓</a></div></div>
+          {# No grade here, so no sentence about how one was calculated --
+             but the notice and the report link belong on every Grades tab,
+             and this is the tab a student lands on when Nexora has failed to
+             find their outline at all. #}
+          {% with trust_course = course, trust_has_grade = False %}
+            {% include "_gradestrust.html" %}
+          {% endwith %}
           <!-- A student whose whole gradebook has synced was told Nexora had
                nothing for this course, because the only screen that rendered
                `_synced_grade_panel` was the grade calculator. The marks are on
@@ -351,18 +406,6 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
           {% else %}
           {% set options = outline_analysis.get('grading_options', []) %}
           {% set pass_rules = outline_analysis.get('pass_rules', []) %}
-          {% if options %}
-          <section class="grading-options-explainer">
-            <div class="section-title-row"><div><span class="component-category">MULTIPLE GRADING OPTIONS</span><h4>Nexora calculates every eligible option</h4></div><span class="best-policy">Best valid result wins</span></div>
-            <div class="option-scheme-grid">
-              {% for option in options %}
-              <article class="option-scheme-card"><strong>{{ option.option_name }}</strong><ul>
-                {% for c in option.components %}<li><span>{{ c.source or c.name or c.component or c.label or (c.source_group|join(', ')) or 'Assessment' }}</span><b>{{ c.weight }}%</b></li>{% endfor %}
-              </ul>{% if option.eligibility and (option.eligibility.requires_completed or option.eligibility.minimum_written_tests) %}<small>{{ option.eligibility.message or ('Requires ' ~ (option.eligibility.requires_completed or option.eligibility.minimum_written_tests) ~ ' of the listed assessments') }}</small>{% endif %}</article>
-              {% endfor %}
-            </div>
-          </section>
-          {% endif %}
           {% set conf_score = outline_analysis.get('confidence_score', 0)|round(0)|int %}
           {% set conf_label = 'high' if conf_score >= 85 else ('medium' if conf_score >= 60 else 'low') %}
           {% set selection_rules = outline_analysis.get('selection_rules', []) %}
@@ -370,134 +413,41 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
           {% set scheme_policies = outline_analysis.get('scheme_policies', []) %}
           {% set policy_components = outline_analysis.get('components', []) %}
           {% set is_confirmed = outline_analysis.get('confirmed') %}
-          {% if pass_rules or selection_rules or derived_components or scheme_policies or policy_components or not is_confirmed %}
-          <section class="policy-review {% if not is_confirmed %}policy-review-pending{% endif %}" id="policyReview">
-            <div class="section-title-row">
-              <div><span class="component-category">{% if is_confirmed %}CONFIRMED GRADING POLICY{% else %}DETECTED GRADING POLICY{% endif %}</span><h4>{% if is_confirmed %}This is the policy Nexora uses to calculate your grade{% else %}Does this look right?{% endif %}</h4>{# What ACTUALLY ran for this policy, never a fixed sentence. This line used to
-   claim "independent fact extraction, policy compilation, adversarial
-   verification, and mathematical checks" over every scheme, including ones the
-   deterministic parser produced with no model involved at all -- a confident,
-   specific, false claim on the one screen that asks a student to sign off on
-   how their grade is calculated. `_record_analysis_provenance` writes it. The
-   default below is for analyses saved before that existed: it claims nothing. #}
-<p class="meta">{% if is_confirmed %}{{ outline_analysis.get('accuracy_notice') or 'AI interpretation may not be 100% accurate. Review every component and rule below against your outline before confirming it.' }}{% else %}Nexora read this from your outline, so check it before you confirm.{% endif %}</p></div>
-              {# The passes chip is shown only when there were any. It defaulted
-                 to 1, so a deterministic parse -- which makes no verification
-                 pass at all -- advertised one it had not made. #}
-              {% set _passes = outline_analysis.get('verification',{}).get('passes',0) %}
-              {% if not is_confirmed %}<div class="rule-chip-grid" style="flex-wrap:nowrap;flex:none"><div class="rule-chip">Confidence: {{ conf_score }}% ({{ conf_label }})</div>{% if _passes %}<div class="rule-chip">Verification passes: {{ _passes }}</div>{% endif %}</div>{% endif %}
-            </div>
-
-            {% if not is_confirmed %}
-            {# ONE TAP, on something they can see.
-               The groups below ask a student to audit every component, every
-               pass rule and every piece of detected grading logic as editable
-               chips, with the button underneath. That is a review form, and a
-               review form on the first screen of a new account is the rule-2
-               failure: if a new user needs it explained, it is broken.
-               What actually answers "is this right" is the OUTCOME -- the
-               scheme in a line, and where any marks exist, where it puts
-               them. The audit is still one click away for the student who
-               wants it, which is what "Something's wrong" opens. #}
-            <div class="policy-preview" id="policyPreview">
-              <div class="pp-scheme">
-                {% set _total = policy_components|map(attribute='weight')|map('float')|sum %}
-                <b>{{ policy_components|length }} component{{ '' if policy_components|length == 1 else 's' }}</b>{% if policy_components %}, totalling {{ _total|round(0)|int }}%{% endif %}{% if outline_analysis.get('pass_mark') is not none %} · pass mark {{ outline_analysis.get('pass_mark')|float|round(0)|int }}%{% endif %}{% if options %} · {{ options|length }} grading schemes{% endif %}
-              </div>
-              <ul class="pp-list">
-                {% for c in policy_components %}
-                <li><span>{{ c.name }}</span><b>{{ c.weight|float|round(0)|int }}%</b></li>
-                {% endfor %}
-              </ul>
-              {# Filled by `window.NexoraStanding.previewLine` -- the same
-                 engine result the panel below the marks reads, so the figure
-                 here cannot disagree with the figure they get after
-                 confirming. Empty until the script runs, never a guess. #}
-              <p class="pp-line" id="policyPreviewLine"></p>
-              {# Hidden with the ATTRIBUTE and given no class that sets
-                 `display` -- the `#courseState` trap. `.pp-warn` sets colour
-                 and margin only. #}
-              <p class="pp-warn" id="policyPreviewWarn" hidden></p>
-              {% if conf_label == 'low' %}
-              {# The checkbox that used to gate this button asked the student
-                 to tick "I reviewed the source" -- a second tap, and a claim
-                 they had no way to have made, since the source was not on
-                 screen. Saying plainly that Nexora is unsure, with the
-                 ambiguities listed below, is one tap and the honest version
-                 of the same warning. #}
-              <p class="pp-warn">Nexora is not confident about this reading. Please check the weights above against your outline before confirming.</p>
-              {% endif %}
-            </div>
-            {% endif %}
-
-            {# Hidden with the ATTRIBUTE and given no class that sets display:
-               `.policy-review-group{display:...}` would out-rank `[hidden]`,
-               which is the `#courseState` trap that left an empty bordered
-               box under the course picker for weeks. #}
-            {% if not is_confirmed %}<div id="policyDetail" hidden>{% endif %}{% if not is_confirmed %}<p class="meta" style="margin:0 0 14px">{{ outline_analysis.get('accuracy_notice') or 'AI interpretation may not be 100% accurate. Review every component and rule below against your outline before confirming it.' }}</p>{% endif %}
-
-            {% if pass_rules %}<div class="policy-review-group"><h5>Pass requirements</h5><div class="rule-chip-grid" id="passRuleChips">{% for rule in pass_rules %}<div class="rule-chip editable-rule" data-rule-index="{{ loop.index0 }}"><span class="rule-chip-text">{{ rule.message }}</span><span class="rule-chip-edit">{% if rule.minimum_percent is not none %}Min <input type="number" aria-label="Minimum percent required for this rule" class="rule-min-edit-input" value="{{ rule.minimum_percent }}" step="1" min="0" max="100">%{% endif %}<button type="button" class="chip-remove-btn" data-remove-rule title="Remove this pass requirement">×</button></span></div>{% endfor %}</div><div class="add-component-row"><input type="text" id="newRuleMessage" placeholder="Requirement, e.g. Labs must be at least 50% to pass" class="weight-edit-input" style="width:260px;text-align:left" aria-label="Requirement, e.g. Labs must be at least 50% to pass"><input type="number" id="newRuleMinimum" placeholder="Min %" class="weight-edit-input" style="width:70px" step="1" min="0" max="100" aria-label="Min %"><input type="text" id="newRuleComponents" placeholder="Applies to (optional, comma-separated)" class="weight-edit-input" style="width:220px;text-align:left" aria-label="Applies to (optional, comma-separated)"><button type="button" class="action-ghost" id="addPassRuleBtn">+ Add pass rule</button></div></div>{% endif %}
-
-            {% if selection_rules or derived_components or scheme_policies %}<div class="policy-review-group"><h5>Detected grading logic</h5><div class="rule-chip-grid">{% for r in selection_rules %}<div class="rule-chip">{{ r.type|replace('_',' ')|title }}: {{ (r.components or r.source_components or [])|join(', ') }}</div>{% endfor %}{% for r in derived_components %}<div class="rule-chip">{{ r.name }}: {{ (r.components or r.includes or [])|join(' + ') }}{% if r.minimum_percent is not none %} ≥ {{ r.minimum_percent }}%{% endif %}</div>{% endfor %}{% for r in scheme_policies %}<div class="rule-chip">{{ r.message or (r.target_option ~ ' eligibility rule') }}</div>{% endfor %}</div></div>{% endif %}
-
-            {% if policy_components %}<div class="policy-review-group"><h5>Component weights{% if options %} <span class="meta" style="font-weight:400">(see schemes above for exact per-option weights)</span>{% endif %}</h5><div class="rule-chip-grid" id="componentWeightChips">
-              {% for c in policy_components %}
-              {% set ns = namespace(direct=[], grouped=false, label=(c.weight ~ '%')) %}
-              {% if options %}
-                {% for opt in options %}
-                  {% for comp in (opt.components or []) %}
-                    {% if (comp.source and comp.source == c.name)
-                          or (comp.name and comp.name|lower|trim == c.name|lower|trim) %}
-                      {% set ns.direct = ns.direct + [comp.weight|float] %}
-                    {% elif comp.source_group and c.name in comp.source_group %}
-                      {% set ns.grouped = true %}
-                    {% endif %}
-                  {% endfor %}
-                {% endfor %}
-                {% if ns.direct %}
-                  {% set wmin = (ns.direct|min)|round(0)|int %}
-                  {% set wmax = (ns.direct|max)|round(0)|int %}
-                  {% set ns.label = (wmin ~ '%') if wmin == wmax else (wmin ~ '–' ~ wmax ~ '% by option') %}
-                {% elif ns.grouped %}
-                  {% set ns.label = 'Combined with others — see schemes above' %}
-                {% else %}
-                  {# Not finding it in any scheme means we do not know its weight,
-                     which is not the same as knowing it has none. #}
-                  {% set ns.label = 'Weight not detected — check the schemes above' %}
-                {% endif %}
-              {% endif %}
-              <div class="rule-chip editable-weight" data-component-name="{{ c.name|e }}"><span class="rule-chip-text">{{ c.name }} · {{ ns.label }}</span><span class="rule-chip-edit"><input type="text" aria-label="Component name" class="name-edit-input weight-edit-input" value="{{ c.name|e }}" style="width:130px;text-align:left"> <input type="number" aria-label="Component weight, percent" class="weight-edit-input" value="{{ c.weight }}" step="1" min="0" max="100">%<button type="button" class="chip-remove-btn" data-remove-component="{{ c.name|e }}" title="Remove this component">×</button></span></div>
-              {% endfor %}
-            </div><div class="add-component-row"><input type="text" id="newComponentName" placeholder="Component name, e.g. Midterm 2" class="weight-edit-input" style="width:180px;text-align:left" aria-label="Component name, e.g. Midterm 2"><input type="number" id="newComponentWeight" placeholder="%" class="weight-edit-input" style="width:60px" step="1" min="0" max="100" aria-label="%"><button type="button" class="action-ghost" id="addComponentBtn">+ Add component</button></div><div id="pendingRemovals" class="rule-chip-grid" style="margin-top:8px"></div></div>{% endif %}
-
-            {% if not is_confirmed %}</div>{% endif %}
-
-            {# Ambiguities stay OUTSIDE the hidden detail, deliberately. They
-               are what Nexora is unsure about, and rule 1 is that it says so
-               plainly -- putting them behind a click would hide the one part
-               of this the student most needs before tapping. #}
-            {% if outline_analysis.get('ambiguities') %}<div class="policy-review-group"><h5>Needs your review</h5><div class="rule-chip-grid">{% for item in outline_analysis.get('ambiguities') %}<div class="rule-chip rule-chip-warn">{% if item is mapping %}{{ item.get('description') or item.get('message') or (item.values()|list|join(' — ')) }}{% else %}{{ item }}{% endif %}</div>{% endfor %}</div></div>{% endif %}
-
-            {% if not is_confirmed %}
-            <div class="policy-review-actions">
-              <div class="policy-review-buttons">
-                {# No `disabled`. It used to require the acknowledge checkbox
-                   for a low-confidence reading, which meant the primary
-                   action on a new account's first screen was dead until a
-                   checkbox nobody reads was ticked -- and the warning is
-                   stated in the preview above instead, where it is read. #}
-                <button class="action" id="confirmOutlinePolicy" type="button">Looks right</button>
-                <button class="action-ghost" id="toggleEditPolicy" type="button">Something's wrong</button>
-              </div>
-              <div id="editPolicyPanel" hidden>
-                <p class="meta">Click any highlighted weight or requirement above to edit it directly. This fixes a wrong number — for a wrong structure (missing scheme, wrong components entirely), upload a corrected outline above instead, which replaces this one.</p>
-                <button class="action" id="savePolicyCorrections" type="button">Save corrections</button>
-                <div id="policyCorrectionStatus" class="meta"></div>
-              </div>
-            </div>
-            {% endif %}
+          <!-- TOP, and nothing above it. The grade was the LAST section of
+               this panel, under two scheme tables, a confirmed-policy box,
+               chips and three paragraphs of notes -- so the one number the
+               student opened the tab for was the one thing they had to
+               scroll for. `#gradeOutcome` and `#outcomeTable` keep their ids
+               because the renderer finds them by id; only the order and the
+               wording around them changed. -->
+          <section class="grade-headline" id="gradeHeadline">
+            <div id="gradeOutcome" class="grade-result grade-result-rich">Enter a mark below and Nexora works out where you stand.</div>
           </section>
-          {% endif %}
+          {# UNDER the grade, on every course, permanently. Directly beneath
+             the figure and not at the foot of the page, because a disclaimer
+             a student scrolls past has disclaimed nothing. #}
+          {% with trust_course = course, trust_has_grade = True %}
+            {% include "_gradestrust.html" %}
+          {% endwith %}
+          <section class="need-calculator">
+            <h4>What do I need?</h4>
+            <div class="quick-targets"><button type="button" data-target="{{ outline_profile.pass_mark }}">Pass</button><button type="button" data-target="60">60%</button><button type="button" data-target="70">70%</button><button type="button" data-target="80">80%</button><button type="button" data-target="91">91%</button></div>
+            <div class="target-row simple-target"><label>Custom target<input id="targetGrade" aria-label="Target course grade, percent" type="number" min="0" max="100" step="0.1" value="{{ outline_profile.pass_mark }}"></label><button class="action" id="calcTarget" type="button">Calculate required final</button></div>
+            <div id="requiredFinalResult" class="grade-result">Enter all completed non-final marks first, then calculate.</div>
+          </section>
+          <!-- A typed mark beats a synced one, and the student has to be able
+               to SEE that happening. The server has computed `conflicts` --
+               component, mine, theirs, reason -- since the two-table design
+               went in, and no screen rendered it: a course with a confirmed
+               outline does not get `#syncedBeforeOutline` at all (the marks
+               are in the cards below), so the one case where the two sources
+               disagree was invisible on every screen. Nexora changes nothing
+               here; it reports. -->
+          <section class="mark-conflicts" id="markConflicts" hidden>
+            <h4 id="markConflictsTitle">Your marks and <span data-lms>your LMS</span> disagree</h4>
+            <p class="meta">Nexora is using what you entered. Nothing below has been changed.</p>
+            <ul class="conflict-list" id="markConflictsList"></ul>
+          </section>
           <div class="mark-entry-intro"><h4>Enter your actual results</h4><p>Use the first box for marks earned and the second for the maximum. Example: <b>15 / 20</b> automatically becomes <b>75%</b>. Leave unfinished work blank. <b>Your marks save automatically</b> as you type — no button to press.</p></div>
           <div class="grade-components" id="gradeRows">
             {% for grp in grade_groups %}
@@ -520,6 +470,14 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
               <div class="gc-top">
                 <div><span class="component-category">{{ g.category|replace('_',' ')|title }}</span><h4>{{ g.name }}</h4></div>
                 <div class="gc-badges">
+                  {# Where this mark came from, on the row itself.
+                     `GradeEntry.source` is the one definition of who may
+                     write a row and its four values are four facts, so the
+                     tag reads straight off it rather than guessing from
+                     whether a number happens to be present. A row with no
+                     mark yet says nothing -- an empty box needs no label
+                     about who filled it. #}
+                  {% if g.score is not none %}{% if g.source in ('brightspace', 'canvas') %}<span class="gc-src gc-src-lms">{{ 'Brightspace' if g.source == 'brightspace' else 'Canvas' }}</span>{% elif g.source == 'manual' %}<span class="gc-src">Yours (kept)</span>{% else %}<span class="gc-src">Typed by you</span>{% endif %}{% endif %}
                   <span class="save-state {% if g.score is not none %}is-saved{% endif %}" data-save-state {% if g.score is none %}hidden{% endif %}>{% if g.score is not none %}Saved &#10003;{% endif %}</span>
                   {% if varies_by_option %}<span class="gc-weight gc-weight-multi">Multiple options</span>{% else %}<span class="gc-weight">{{ g.weight|round(1) }}%</span>{% endif %}
                 </div>
@@ -608,17 +566,181 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
             {% endif %}
             {% else %}<div class="empty">No components were extracted. Re-upload the outline and analyze it again.</div>{% endfor %}
           </div>
-          <section class="outcome outcome-v3">
-            <div class="outcome-top"><div><span class="component-category">OFFICIAL RESULT</span><h4>Current standing and pass status</h4></div></div>
-            <div id="gradeOutcome" class="grade-result grade-result-rich">Save your marks to calculate every grading option and official pass/fail rules.</div>
+          <!-- BOTTOM, behind one toggle. Everything here answers "how did
+               Nexora read my outline" -- the schemes, the pass rules, the
+               detected logic, the weights and the editing. It is the whole
+               audit, one click away, and it is not what the student came
+               for: they came for the grade, which is now the first thing on
+               the screen. Two scheme tables, a confirmed-policy box, chips
+               and three paragraphs of notes used to sit ABOVE it. -->
+          <details class="outline-detail" id="outlineDetail">
+            <summary>How Nexora read your outline</summary>
+            <!-- The live pass rules used to render inside `#gradeOutcome`,
+                 directly under the figure, as a stack of ticks and crosses.
+                 They are the outline's LOGIC, not the student's standing:
+                 what the headline owes them is one line when a rule actually
+                 fails, which `standingLine` gives for FAIL. The rules
+                 themselves belong with the rest of the reading. -->
+            <!-- The per-scheme cards, which break the headline's figure down
+                 option by option and component by component. They are the
+                 arithmetic behind the number, not the number: a multi-option
+                 course still gets its RANGE up top, where the student can
+                 read it without opening anything. -->
             <div id="outcomeTable"></div>
+            <div id="passRulesLive"></div>
+          {% if options %}
+          <section class="grading-options-explainer">
+            <div class="section-title-row"><div><span class="component-category">MULTIPLE GRADING OPTIONS</span><h4>Nexora calculates every eligible option</h4></div><span class="best-policy">Best valid result wins</span></div>
+            <div class="option-scheme-grid">
+              {% for option in options %}
+              <article class="option-scheme-card"><strong>{{ option.option_name }}</strong><ul>
+                {% for c in option.components %}<li><span>{{ c.source or c.name or c.component or c.label or (c.source_group|join(', ')) or 'Assessment' }}</span><b>{{ c.weight }}%</b></li>{% endfor %}
+              </ul>{% if option.eligibility and (option.eligibility.requires_completed or option.eligibility.minimum_written_tests) %}<small>{{ option.eligibility.message or ('Requires ' ~ (option.eligibility.requires_completed or option.eligibility.minimum_written_tests) ~ ' of the listed assessments') }}</small>{% endif %}</article>
+              {% endfor %}
+            </div>
           </section>
-          <section class="need-calculator">
-            <div><span class="component-category">WHAT DO I NEED?</span><h4>Required final exam mark</h4><p class="meta">Choose a target. Nexora temporarily ignores any saved final-exam mark and solves the required final under every grading option and mandatory pass rule.</p></div>
-            <div class="quick-targets"><button type="button" data-target="{{ outline_profile.pass_mark }}">Pass</button><button type="button" data-target="60">60%</button><button type="button" data-target="70">70%</button><button type="button" data-target="80">80%</button><button type="button" data-target="91">91%</button></div>
-            <div class="target-row simple-target"><label>Custom target<input id="targetGrade" aria-label="Target course grade, percent" type="number" min="0" max="100" step="0.1" value="{{ outline_profile.pass_mark }}"></label><button class="action" id="calcTarget" type="button">Calculate required final</button></div>
-            <div id="requiredFinalResult" class="grade-result">Enter all completed non-final marks first, then calculate.</div>
+          {% endif %}
+          {% if pass_rules or selection_rules or derived_components or scheme_policies or policy_components or not is_confirmed %}
+          <section class="policy-review {% if not is_confirmed %}policy-review-pending{% endif %}" id="policyReview">
+            <div class="section-title-row">
+              <div><span class="component-category">{% if is_confirmed %}CONFIRMED GRADING POLICY{% else %}DETECTED GRADING POLICY{% endif %}</span><h4>{% if is_confirmed %}This is the policy Nexora uses to calculate your grade{% else %}Does this look right?{% endif %}</h4>{# What ACTUALLY ran for this policy, never a fixed sentence. This line used to
+   claim "independent fact extraction, policy compilation, adversarial
+   verification, and mathematical checks" over every scheme, including ones the
+   deterministic parser produced with no model involved at all -- a confident,
+   specific, false claim on the one screen that asks a student to sign off on
+   how their grade is calculated. `_record_analysis_provenance` writes it.
+
+   None of it is printed to a student any more, and `accuracy_notice` is not
+   read on this screen at all. "Read by a smaller model than usual", "AI
+   interpretation cannot be guaranteed 100% accurate" and "Nexora used
+   independent fact extraction, policy compilation, adversarial verification"
+   described Nexora's own machinery to someone who had asked what their grade
+   was. One sentence replaces all three, and it says the only thing the
+   student can act on: these are Nexora's words for their outline, so the
+   outline is what to check them against. The provenance is still on the row
+   for a bug report; the confidence score and verification-pass chips are
+   gone for the same reason. #}
+<p class="meta">Nexora's reading of your outline. Check it against the document if a figure looks wrong.</p></div>
+            </div>
+
+            {% if not is_confirmed %}
+            {# ONE TAP, on something they can see.
+               The groups below ask a student to audit every component, every
+               pass rule and every piece of detected grading logic as editable
+               chips, with the button underneath. That is a review form, and a
+               review form on the first screen of a new account is the rule-2
+               failure: if a new user needs it explained, it is broken.
+               What actually answers "is this right" is the OUTCOME -- the
+               scheme in a line, and where any marks exist, where it puts
+               them. The audit is still one click away for the student who
+               wants it, which is what "Something's wrong" opens. #}
+            <div class="policy-preview" id="policyPreview">
+              <div class="pp-scheme">
+                {% set _total = policy_components|map(attribute='weight')|map('float')|sum %}
+                <b>{{ policy_components|length }} component{{ '' if policy_components|length == 1 else 's' }}</b>{% if policy_components %}, totalling {{ _total|round(0)|int }}%{% endif %}{% if outline_analysis.get('pass_mark') is not none %} · pass mark {{ outline_analysis.get('pass_mark')|float|round(0)|int }}%{% endif %}{% if options %} · {{ options|length }} grading schemes{% endif %}
+              </div>
+              <ul class="pp-list">
+                {% for c in policy_components %}
+                <li><span>{{ c.name }}</span><b>{{ c.weight|float|round(0)|int }}%</b></li>
+                {% endfor %}
+              </ul>
+              {# Filled by `window.NexoraStanding.previewLine` -- the same
+                 engine result the panel below the marks reads, so the figure
+                 here cannot disagree with the figure they get after
+                 confirming. Empty until the script runs, never a guess. #}
+              <p class="pp-line" id="policyPreviewLine"></p>
+              {# Hidden with the ATTRIBUTE and given no class that sets
+                 `display` -- the `#courseState` trap. `.pp-warn` sets colour
+                 and margin only. #}
+              <p class="pp-warn" id="policyPreviewWarn" hidden></p>
+              {% if conf_label == 'low' %}
+              {# The checkbox that used to gate this button asked the student
+                 to tick "I reviewed the source" -- a second tap, and a claim
+                 they had no way to have made, since the source was not on
+                 screen. Saying plainly that Nexora is unsure, with the
+                 ambiguities listed below, is one tap and the honest version
+                 of the same warning. #}
+              <p class="pp-warn">Nexora is not confident about this reading. Please check the weights above against your outline before confirming.</p>
+              {% endif %}
+            </div>
+            {% endif %}
+
+            {# Hidden with the ATTRIBUTE and given no class that sets display:
+               `.policy-review-group{display:...}` would out-rank `[hidden]`,
+               which is the `#courseState` trap that left an empty bordered
+               box under the course picker for weeks. #}
+            {% if not is_confirmed %}<div id="policyDetail" hidden>{% endif %}
+
+            {% if pass_rules %}<div class="policy-review-group"><h5>Pass requirements</h5><div class="rule-chip-grid" id="passRuleChips">{% for rule in pass_rules %}<div class="rule-chip editable-rule" data-rule-index="{{ loop.index0 }}"><span class="rule-chip-text">{{ rule.message }}</span><span class="rule-chip-edit">{% if rule.minimum_percent is not none %}Min <input type="number" aria-label="Minimum percent required for this rule" class="rule-min-edit-input" value="{{ rule.minimum_percent }}" step="1" min="0" max="100">%{% endif %}<button type="button" class="chip-remove-btn" data-remove-rule title="Remove this pass requirement">×</button></span></div>{% endfor %}</div><div class="add-component-row"><input type="text" id="newRuleMessage" placeholder="Requirement, e.g. Labs must be at least 50% to pass" class="weight-edit-input" style="width:260px;text-align:left" aria-label="Requirement, e.g. Labs must be at least 50% to pass"><input type="number" id="newRuleMinimum" placeholder="Min %" class="weight-edit-input" style="width:70px" step="1" min="0" max="100" aria-label="Min %"><input type="text" id="newRuleComponents" placeholder="Applies to (optional, comma-separated)" class="weight-edit-input" style="width:220px;text-align:left" aria-label="Applies to (optional, comma-separated)"><button type="button" class="action-ghost" id="addPassRuleBtn">+ Add pass rule</button></div></div>{% endif %}
+
+            {% if selection_rules or derived_components or scheme_policies %}<div class="policy-review-group"><h5>Detected grading logic</h5><div class="rule-chip-grid">{% for r in selection_rules %}<div class="rule-chip">{{ r.type|replace('_',' ')|title }}: {{ (r.components or r.source_components or [])|join(', ') }}</div>{% endfor %}{% for r in derived_components %}<div class="rule-chip">{{ r.name }}: {{ (r.components or r.includes or [])|join(' + ') }}{% if r.minimum_percent is not none %} ≥ {{ r.minimum_percent }}%{% endif %}</div>{% endfor %}{% for r in scheme_policies %}<div class="rule-chip">{{ r.message or (r.target_option ~ ' eligibility rule') }}</div>{% endfor %}</div></div>{% endif %}
+
+            {% if policy_components %}<div class="policy-review-group"><h5>Component weights{% if options %} <span class="meta" style="font-weight:400">(see schemes above for exact per-option weights)</span>{% endif %}</h5><div class="rule-chip-grid" id="componentWeightChips">
+              {% for c in policy_components %}
+              {% set ns = namespace(direct=[], grouped=false, label=(c.weight ~ '%')) %}
+              {% if options %}
+                {% for opt in options %}
+                  {% for comp in (opt.components or []) %}
+                    {% if (comp.source and comp.source == c.name)
+                          or (comp.name and comp.name|lower|trim == c.name|lower|trim) %}
+                      {% set ns.direct = ns.direct + [comp.weight|float] %}
+                    {% elif comp.source_group and c.name in comp.source_group %}
+                      {% set ns.grouped = true %}
+                    {% endif %}
+                  {% endfor %}
+                {% endfor %}
+                {% if ns.direct %}
+                  {% set wmin = (ns.direct|min)|round(0)|int %}
+                  {% set wmax = (ns.direct|max)|round(0)|int %}
+                  {% set ns.label = (wmin ~ '%') if wmin == wmax else (wmin ~ '–' ~ wmax ~ '% by option') %}
+                {% elif ns.grouped %}
+                  {% set ns.label = 'Combined with others — see schemes above' %}
+                {% else %}
+                  {# Not finding it in any scheme means we do not know its weight,
+                     which is not the same as knowing it has none. #}
+                  {% set ns.label = 'Weight not detected — check the schemes above' %}
+                {% endif %}
+              {% endif %}
+              <div class="rule-chip editable-weight" data-component-name="{{ c.name|e }}"><span class="rule-chip-text">{{ c.name }} · {{ ns.label }}</span><span class="rule-chip-edit"><input type="text" aria-label="Component name" class="name-edit-input weight-edit-input" value="{{ c.name|e }}" style="width:130px;text-align:left"> <input type="number" aria-label="Component weight, percent" class="weight-edit-input" value="{{ c.weight }}" step="1" min="0" max="100">%<button type="button" class="chip-remove-btn" data-remove-component="{{ c.name|e }}" title="Remove this component">×</button></span></div>
+              {% endfor %}
+            </div><div class="add-component-row"><input type="text" id="newComponentName" placeholder="Component name, e.g. Midterm 2" class="weight-edit-input" style="width:180px;text-align:left" aria-label="Component name, e.g. Midterm 2"><input type="number" id="newComponentWeight" placeholder="%" class="weight-edit-input" style="width:60px" step="1" min="0" max="100" aria-label="%"><button type="button" class="action-ghost" id="addComponentBtn">+ Add component</button></div><div id="pendingRemovals" class="rule-chip-grid" style="margin-top:8px"></div></div>{% endif %}
+
+            {% if not is_confirmed %}</div>{% endif %}
+
+            {# Ambiguities stay OUTSIDE the hidden detail, deliberately. They
+               are what Nexora is unsure about, and rule 1 is that it says so
+               plainly -- putting them behind a click would hide the one part
+               of this the student most needs before tapping. #}
+            {# One sentence each, as sentences. They were amber warning CHIPS
+               in a grid under "Needs your review" -- which reads as a row of
+               alerts about a policy the student has already confirmed, and a
+               chip is the wrong shape for a sentence anyway (a grid whose
+               last column holds prose renders one word per line). The
+               heading says what they are FOR: these are the things the
+               outline left open, so the student is the only one who can
+               settle them. #}
+            {% if outline_analysis.get('ambiguities') %}<div class="policy-review-group"><h5>What the outline did not settle</h5><ul class="ambiguity-list">{% for item in outline_analysis.get('ambiguities') %}<li>{% if item is mapping %}{{ item.get('description') or item.get('message') or (item.values()|list|join(' — ')) }}{% else %}{{ item }}{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+
+            {% if not is_confirmed %}
+            <div class="policy-review-actions">
+              <div class="policy-review-buttons">
+                {# No `disabled`. It used to require the acknowledge checkbox
+                   for a low-confidence reading, which meant the primary
+                   action on a new account's first screen was dead until a
+                   checkbox nobody reads was ticked -- and the warning is
+                   stated in the preview above instead, where it is read. #}
+                <button class="action" id="confirmOutlinePolicy" type="button">Looks right</button>
+                <button class="action-ghost" id="toggleEditPolicy" type="button">Something's wrong</button>
+              </div>
+              <div id="editPolicyPanel" hidden>
+                <p class="meta">Click any highlighted weight or requirement above to edit it directly. This fixes a wrong number — for a wrong structure (missing scheme, wrong components entirely), upload a corrected outline above instead, which replaces this one.</p>
+                <button class="action" id="savePolicyCorrections" type="button">Save corrections</button>
+                <div id="policyCorrectionStatus" class="meta"></div>
+              </div>
+            </div>
+            {% endif %}
           </section>
+          {% endif %}
           {% endif %}
           <!-- Where the scheme came from, and how to change it. It was a
                tab of its own, which meant a student with no outline met a
@@ -653,7 +775,14 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
              outline actually has one. #}
           <div class="outline-required" id="gradingScaleRequiredBanner"><div class="outline-required-icon">!</div><div><strong>Add your university's grading scale</strong><p>Nexora reads your outline without it. The scale is what turns a letter requirement like “C- or better” into a percentage, so a rule written in letters can be checked exactly rather than left unanswered.</p></div><div class="outline-required-actions"><a class="action" href="/settings">Go to Grading Scale →</a><button type="button" class="link-button" id="skipGradingScaleBanner">Skip for now</button></div></div>
           {% endif %}
-          <div class="smart-box"><h4>Accuracy and confirmation</h4><p class="meta">Nexora is designed to be highly accurate, but AI interpretation may not be 100% accurate. Upload every grading, pass-rule, alternate-scheme, bonus, replacement-policy, and attendance page, then confirm the detected logic before relying on it.</p>{% if grading_scale_configured %}<p class="meta">Grading scale confirmed ✓ · <a href="/settings" style="color:var(--purple)">Edit Grading Scale →</a></p>{% endif %}</div><form class="upload-box" id="outlineUploadForm"><strong>Build the grading scheme from multiple pages</strong><div class="meta">Add the mark-distribution screenshot, then add separate pass-rule or alternate-scheme screenshots. Files stay in the queue until you click <b>Analyze all uploads</b>. Nexora analyzes the complete set together and replaces the previous calculator only after analysis succeeds. Up to 8 files.</div><div class="upload-row" style="margin-top:12px"><label class="action file-add-button" for="outlineFile">＋ Add screenshots/pages</label><input id="outlineFile" type="file" accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.html,image/png,image/jpeg,image/webp" multiple hidden><button class="action" type="submit">Analyze all uploads</button></div><div id="outlineFileQueue" class="outline-file-queue"><span class="meta">No files added yet.</span></div><!-- Or paste it. The /outline/upload route has always accepted JSON {text}
+          {# Was headed "Accuracy and confirmation" and opened by telling the
+             student that AI interpretation may not be 100% accurate -- the
+             third of the three notices, and the same non-actionable hedge as
+             the other two. What is actionable is the INSTRUCTION: a scheme
+             spread over several pages needs all of them, which is the thing
+             a student cannot guess and the commonest reason a reading comes
+             back wrong. So the hedge goes and the instruction stays. #}
+          <div class="smart-box"><h4>If the scheme is spread over several pages</h4><p class="meta">Add every page that sets marks &mdash; the mark distribution, any pass rules, alternate schemes, bonus or replacement policies, and attendance. Nexora reads the whole set together.</p>{% if grading_scale_configured %}<p class="meta">Grading scale confirmed ✓ · <a href="/settings" style="color:var(--purple)">Edit Grading Scale →</a></p>{% endif %}</div><form class="upload-box" id="outlineUploadForm"><strong>Build the grading scheme from multiple pages</strong><div class="meta">Add the mark-distribution screenshot, then add separate pass-rule or alternate-scheme screenshots. Files stay in the queue until you click <b>Analyze all uploads</b>. Nexora analyzes the complete set together and replaces the previous calculator only after analysis succeeds. Up to 8 files.</div><div class="upload-row" style="margin-top:12px"><label class="action file-add-button" for="outlineFile">＋ Add screenshots/pages</label><input id="outlineFile" type="file" accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.html,image/png,image/jpeg,image/webp" multiple hidden><button class="action" type="submit">Analyze all uploads</button></div><div id="outlineFileQueue" class="outline-file-queue"><span class="meta">No files added yet.</span></div><!-- Or paste it. The /outline/upload route has always accepted JSON {text}
             and took the same road as a file; only this page never offered it, so a
             student whose outline is a web page with nothing to download had to
             screenshot it. --><div class="outline-paste"><label for="outlinePaste">Or paste the outline text</label><textarea id="outlinePaste" rows="5" placeholder="Paste the grading scheme, or the whole course outline…"></textarea><span class="meta">Analyzed together with anything in the queue above.</span></div><div id="outlineUploadStatus" class="meta"></div></form>
@@ -676,6 +805,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
           </div>
           {% endif %}
           </section>
+          {% if outline_profile %}</details>{% endif %}
         </article>
         <article class="panel tab-panel" data-panel="study" {% if active_tab != 'study' %}hidden{% endif %}><h3>AI Study Tools</h3><p class="meta">Turn any synced lecture into grounded flashcards, quizzes, summaries or a complete study guide. The source is fetched from Brightspace only when needed.</p>
           <form class="upload-box" id="materialUploadForm"><strong>Upload a lecture manually</strong><div class="meta">Use this only when Brightspace blocks a file. The extracted text is cached, not the original file.</div><div class="upload-row" style="margin-top:12px"><input id="materialFile" aria-label="Lecture or course file to upload" type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.html,.py,.java,.c,.cpp,.js" required><button class="action" type="submit">Upload lecture</button></div><div id="materialUploadStatus" class="meta"></div></form><div class="tool-picker"><select id="studySource"><option value="">Choose a lecture or resource</option>{% for item in lectures + resources %}<option value="{{ item.source_uid }}">{{ item.title }}</option>{% endfor %}</select><button class="action make-tool" data-type="flashcards">Flashcards</button><button class="action make-tool" data-type="quiz">Quiz</button><button class="action make-tool" data-type="study_guide">Study guide</button><button class="action make-tool" data-type="summary">Summary</button></div>
@@ -1011,12 +1141,38 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
      server's; `esc` is required because the scheme name in it is model
      output. */
   function weightsWarnHtml(d){const w=weightsWarning(d);return w?`<p class="status-warn">${esc(w)}</p>`:''}
+  // The outline's logic, painted into the collapsed section rather than under
+  // the figure. Called once at the end of `calculateGradeOutcomes`, so both
+  // the single-scheme and multi-option branches get it from one place --
+  // they carried identical copies of this markup, which is how two screens
+  // came to disagree in the first place.
+  // Two sources disagreeing, said once, from the server's own `conflicts`.
+  // Runs on a course that HAS an outline, which is exactly the case
+  // `#syncedBeforeOutline` deliberately does not cover.
+  async function paintConflicts(){
+    const box=document.getElementById('markConflicts');if(!box)return;
+    let data;
+    try{const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/synced-grades`);
+      if(!r.ok)return;data=await r.json()}catch(e){return}
+    const rows=(data.conflicts||[]).filter(c=>c.mine&&c.theirs);
+    if(!rows.length)return;
+    const lms=data.source_label||'your LMS';
+    box.querySelectorAll('[data-lms]').forEach(el=>{el.textContent=lms});
+    document.getElementById('markConflictsList').innerHTML=rows.map(c=>
+      `<li><span class="cf-name">${esc(c.component||'This component')}</span>`
+      +`You entered <b>${esc(c.mine)}</b>. ${esc(lms)} posted <b>${esc(c.theirs)}</b>.`
+      +`${c.reason==='other_lms'?' That came from a different LMS.':''}</li>`).join('');
+    box.hidden=false;
+  }
+  function paintRules(d){const el=document.getElementById('passRulesLive');if(!el)return;
+    el.innerHTML=`<div class="pass-rules-live">${(d.pass_rules||[]).map(ruleHtml).join('')}${(d.letter_rule_results||[]).map(x=>`<div class="rule-live ${x.passed===true?'ok':x.passed===false?'bad':''}"><strong>${x.scope==='prerequisite'?'Prerequisite eligibility':'Letter-grade rule'}: ${esc(x.message)}</strong><span>${x.needs_scale?'Set your grading scale in Settings':`${x.actual_letter||'—'} · requires ${x.required_letter}${x.required_numeric!==null?` (${x.required_numeric}%+)`:''}`}</span></div>`).join('')}</div>`}
 
   function unconfirmedNote(err){const outcome=document.getElementById('gradeOutcome');if(!outcome)return;if(!/confirm the detected grading policy/i.test((err&&err.message)||''))return;outcome.innerHTML='<div class="official-status">Your marks are saved. Confirm the grading policy above and Nexora will report your official standing.</div>'}
-  async function calculateGradeOutcomes(showTarget=true){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${!d.grading_scale_configured?'<p class="meta">Using the starter scale. Save your university scale in Settings for official letter conversion.</p>':''}</div><div class="pass-rules-live">${(d.pass_rules||[]).map(ruleHtml).join('')}${(d.letter_rule_results||[]).map(x=>`<div class="rule-live ${x.passed===true?'ok':x.passed===false?'bad':''}"><strong>${x.scope==='prerequisite'?'Prerequisite eligibility':'Letter-grade rule'}: ${esc(x.message)}</strong><span>${x.needs_scale?'Set your grading scale in Settings':`${x.actual_letter||'—'} · requires ${x.required_letter}${x.required_numeric!==null?` (${x.required_numeric}%+)`:''}`}</span></div>`).join('')}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(showTarget){const req=d.best_required_final;if(req){need.innerHTML=`<strong>You need at least ${req.required_final}% on the final exam</strong><p>Lowest requirement comes from ${esc(req.option_name)}. Any saved final-exam mark was ignored for this hypothetical calculation. Nexora still enforces every mandatory pass rule.</p><div class="required-options">${(d.required_final_by_option||[]).map(x=>`<span>${esc(x.option_name)}: ${x.required_final===null?'Not currently calculable':x.required_final+'%'}</span>`).join('')}</div>`}else{need.innerHTML='<strong>This target cannot be calculated yet.</strong><p>Enter the required test and attendance results first, or the target is mathematically unavailable.</p>'}}}else{const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${!d.grading_scale_configured?'<p class="meta">Using the starter scale. Save your university scale in Settings for official letter conversion.</p>':''}</div><div class="pass-rules-live">${(d.pass_rules||[]).map(ruleHtml).join('')}${(d.letter_rule_results||[]).map(x=>`<div class="rule-live ${x.passed===true?'ok':x.passed===false?'bad':''}"><strong>${x.scope==='prerequisite'?'Prerequisite eligibility':'Letter-grade rule'}: ${esc(x.message)}</strong><span>${x.needs_scale?'Set your grading scale in Settings':`${x.actual_letter||'—'} · requires ${x.required_letter}${x.required_numeric!==null?` (${x.required_numeric}%+)`:''}`}</span></div>`).join('')}</div>`;table.innerHTML='';if(showTarget)need.innerHTML=targetAnswerHtml(d)}return d}
+  async function calculateGradeOutcomes(showTarget=true){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${!d.grading_scale_configured?'<p class="meta">Using the starter scale. Save your university scale in Settings for official letter conversion.</p>':''}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(showTarget){const req=d.best_required_final;if(req){need.innerHTML=`<strong>You need at least ${req.required_final}% on the final exam</strong><p>Lowest requirement comes from ${esc(req.option_name)}. Any saved final-exam mark was ignored for this hypothetical calculation. Nexora still enforces every mandatory pass rule.</p><div class="required-options">${(d.required_final_by_option||[]).map(x=>`<span>${esc(x.option_name)}: ${x.required_final===null?'Not currently calculable':x.required_final+'%'}</span>`).join('')}</div>`}else{need.innerHTML='<strong>This target cannot be calculated yet.</strong><p>Enter the required test and attendance results first, or the target is mathematically unavailable.</p>'}}}else{const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${!d.grading_scale_configured?'<p class="meta">Using the starter scale. Save your university scale in Settings for official letter conversion.</p>':''}</div>`;table.innerHTML='';if(showTarget)need.innerHTML=targetAnswerHtml(d)}paintRules(d);return d}
   const calcTarget=document.getElementById('calcTarget');if(calcTarget)calcTarget.onclick=async()=>{calcTarget.disabled=true;calcTarget.textContent='Calculating…';try{await calculateGradeOutcomes(true)}catch(e){document.getElementById('requiredFinalResult').textContent=e.message}finally{calcTarget.disabled=false;calcTarget.textContent='Calculate required final'}};
   document.querySelectorAll('.quick-targets button').forEach(b=>b.onclick=()=>{const t=document.getElementById('targetGrade');if(t&&calcTarget){t.value=b.dataset.target;calcTarget.click()}});
   if(document.getElementById('gradeOutcome'))calculateGradeOutcomes(false).catch(unconfirmedNote);
+  paintConflicts();
 
   async function readJsonSafe(r){try{return await r.json()}catch{return {error:`Nexora's server had a temporary problem (HTTP ${r.status}). Please try again in a moment.`}}}
   function setOutlineWorking(status,text){status.className='outline-status meta is-working';status.innerHTML=`<span class="spinner" aria-hidden="true"></span><span>${text}</span>`;}
