@@ -95,6 +95,11 @@ def main():
     parser.add_argument("--out", default="")
     parser.add_argument("--limit", type=int, default=0,
                         help="stop after this many courses (a smoke test)")
+    parser.add_argument("--propose", action="store_true",
+                        help="after the string tiers, put the leftovers to a "
+                             "model (needs --apply, and spends Gemini quota)")
+    parser.add_argument("--propose-max", type=int, default=20,
+                        help="courses to ask a model about, at most")
     args = parser.parse_args()
 
     # Refused rather than resolved: one of these two writes, and picking a
@@ -102,6 +107,15 @@ def main():
     # be a plan may not have been one.
     if args.apply and args.plan:
         print("--plan and --apply contradict each other. Pass one.")
+        return 2
+
+    # `--propose` WRITES -- an item a model is sure about is applied and the
+    # rest become proposals on the student's own sheet -- so it cannot ride on
+    # a plan. Refused rather than downgraded to a no-op: a run meant to ask a
+    # model and silently not asking is the measurement nobody can trust.
+    if args.propose and not args.apply:
+        print("--propose writes (a sure answer is applied, an unsure one "
+              "becomes a proposal the student answers). Pass --apply with it.")
         return 2
 
     if args.database_url:
@@ -151,6 +165,8 @@ def main():
         print("courses  : %d with a synced grade book" % len(pairs))
 
         moved = []
+        proposals = []
+        asked_courses = 0
         clean = 0
         no_scheme = 0
         unconfirmed = 0
@@ -190,6 +206,32 @@ def main():
             # confirmed. What an unconfirmed policy blocks is the GRADE.
             if not _is_confirmed(nexora, user_id, course):
                 unconfirmed += 1
+            # **The model tier has never run outside the grades panel.**
+            # `_import_grades` and `_remap_grade_items` are the four STRING
+            # tiers; the model is only reached from
+            # `POST /api/course/<code>/synced-grades/propose`, which the panel
+            # asks. So a student who has never opened that panel keeps every
+            # item only a model can place -- ELEC2501B's "PA Quiz 1".."PA Quiz
+            # 5" against a component the outline calls "Tutorial Practices",
+            # which no string rule can reach and none should try to.
+            #
+            # Opt-in and bounded, because it is one Gemini call per course and
+            # `_import_grades` deliberately is not an AI route: a first sync
+            # carries every course a student has ever taken, and that is the
+            # one path that must not be slow.
+            if args.propose and asked_courses < args.propose_max:
+                try:
+                    applied, suggested, asked = nexora._propose_grade_mappings(
+                        user_id, course)
+                except Exception as exc:                         # noqa: BLE001
+                    nexora.db.session.rollback()
+                    print("  ! propose %s (user %s): %s" % (course, user_id, exc))
+                else:
+                    if asked:
+                        asked_courses += 1
+                        proposals.append({"user_id": user_id, "course": course,
+                                          "applied": applied,
+                                          "suggested": suggested, "asked": asked})
             if not out["moves"]:
                 clean += 1
                 continue
@@ -240,6 +282,23 @@ def main():
                       "carry a policy the student has never confirmed -- so their marks",
                       "are filed correctly and no grade is reported from them.",
                       ""]
+        if proposals:
+            lines += ["## What a model was asked about", "",
+                      "The string tiers refused these, which is the only thing that",
+                      "reaches a model at all. A SURE answer is applied; anything less",
+                      "is a proposal on the student's own sheet with a yes and a no",
+                      "beside it, and the component's figure does not move until they",
+                      "press it. An item nothing fits is marked so the question is",
+                      "never put twice.", ""]
+            for item in sorted(proposals, key=lambda p: (p["course"], p["user_id"])):
+                lines.append("- **%s** (user %s): %d asked, %d applied, %d waiting "
+                             "on the student"
+                             % (item["course"], item["user_id"], item["asked"],
+                                item["applied"], item["suggested"]))
+            lines.append("")
+            if asked_courses >= args.propose_max:
+                lines += ["Stopped at --propose-max=%d courses. Run it again to "
+                          "carry on." % args.propose_max, ""]
         if write:
             lines[1:1] = ["", "**Applied.** The mappings below were written."]
         for item in sorted(moved, key=lambda m: (m["course"], m["user_id"])):

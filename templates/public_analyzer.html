@@ -34,6 +34,10 @@
 .out h2{font-family:"Fraunces",Georgia,serif;font-weight:400;font-size:1.3rem;margin:0 0 4px}
 .out .sub{color:var(--fg-3);font-size:12.5px;margin:0 0 18px;
   font-family:"JetBrains Mono",monospace;letter-spacing:.04em}
+/* The stat line above keeps its mono treatment; this is a sentence, so it is
+   set as prose, and in the danger hue because a scheme that does not total
+   100% makes every figure under it wrong. */
+.out .weights-note{color:#E3A99B;font-weight:600;font-size:13px;line-height:1.5;margin:-8px 0 18px}
 .rows{border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .r{display:grid;grid-template-columns:minmax(0,1fr) 96px 108px;gap:12px;align-items:center;
   padding:12px 14px;background:var(--surface);border-bottom:1px solid var(--line)}
@@ -99,6 +103,9 @@
   <div class="out" id="out">
     <h2>Your grading scheme</h2>
     <p class="sub" id="sub"></p>
+    {# Hidden with the ATTRIBUTE, and `.weights-note` sets no `display` -- a
+       class that did would out-rank it, which is the `#courseState` trap. #}
+    <p class="weights-note" id="weightsNote" hidden></p>
 
     <div class="rhead"><span>Assessment</span><span>Weight</span><span>Your mark %</span></div>
     <div class="rows" id="rows"></div>
@@ -207,8 +214,18 @@
     const total = components.reduce((n, c) => n + (isBonus(c) ? 0 : c.weight), 0);
     $('sub').textContent = `${components.length} assessments · ${total.toFixed(0)}% total`
       + (bonusWeight ? `, plus ${bonusWeight.toFixed(0)}% of bonus on top` : '')
-      + (!bonusWeight && Math.abs(total - 100) > 0.5 ? ' — check this against your outline' : '')
       + (data.options && data.options.length ? ` · ${data.options.length} alternative schemes detected` : '');
+
+    /* A scheme that does not add up, said in the server's own words. This
+       line used to be the page's own "— check this against your outline",
+       appended to the stat above: a second opinion about the one question
+       this page exists to answer, and far quieter than the two signed-in
+       grade panels now are about the same fact. */
+    const weightsNote = $('weightsNote');
+    if (weightsNote) {
+      weightsNote.textContent = data.weights_note || '';
+      weightsNote.hidden = !data.weights_note;
+    }
 
     const rules = document.createDocumentFragment();
     for (const rule of (data.rules || []).concat(data.ambiguities || [])) {

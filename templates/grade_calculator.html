@@ -275,6 +275,11 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 .official.fail .tag{border-color:rgba(201,112,92,.5);color:#C9705C}
 .official .num{font-family:var(--serif);font-size:1.7rem}
 .official .why{color:var(--fg-2);font-size:13px;flex-basis:100%;line-height:1.55;margin:0}
+/* A scheme that does not total 100% makes the figure beside it wrong, so it
+   reads as a warning -- heavier and in the danger hue, at the same size as
+   the sentence above, because nominally smaller is not smaller and the
+   student's own number is still what the eye should land on. */
+.official .why-warn,.wifout .why-warn{color:#E3A99B;font-weight:600;font-size:13px;line-height:1.55;flex-basis:100%;margin:4px 0 0}
 .rules{display:grid;gap:8px;margin-top:12px}
 .rule{display:flex;gap:11px;align-items:flex-start;padding:10px 12px;border-radius:8px;
   background:var(--surface-2);border:1px solid var(--line)}
@@ -300,6 +305,10 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
   background:var(--surface-2);border:1px solid var(--line-2);border-radius:8px;padding:6px 9px}
 #overview > header > div{min-width:0}
 .overview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+/* Small, because the card's own number is what the eye should land on -- but
+   in the danger hue, so a scheme that does not total 100% never looks like
+   an ordinary card. The full sentence is the element's title. */
+.ovwarn{margin-top:6px;font-size:11px;font-weight:700;letter-spacing:.02em;color:#E3A99B}
 .ovcard{display:grid;gap:7px;align-content:start;padding:14px 15px;border-radius:10px;
   border:1px solid var(--line-2);background:var(--surface-2);text-decoration:none;
   color:inherit;transition:border-color .15s var(--ease)}
@@ -702,6 +711,19 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
        card that can only print numbers would have to round a failure to one. */
     if (status === 'FAIL' && item.failed_rule) chip.title = item.failed_rule;
     card.append(figure, chip);
+    /* A card is ~190px, so the sentence cannot fit on it -- but a figure
+       computed over a scheme that does not add up must not sit here looking
+       like every other card. The marker says there is something wrong and
+       carries the server's own sentence as its title, which is the pattern
+       the FAIL chip above already uses for the rule it could not satisfy. */
+    const warnText = window.NexoraStanding.weightsWarning(d);
+    if (warnText) {
+      const warn = document.createElement('div');
+      warn.className = 'ovwarn';
+      warn.textContent = 'Weights do not add up';
+      warn.title = warnText;
+      card.appendChild(warn);
+    }
     return card;
   }
 
@@ -844,7 +866,13 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
         { className: 'why',
           textContent: (res.status === 409 && window.NexoraStanding)
             ? window.NexoraStanding.previewLine(preview) : err.message });
-      $('official').replaceChildren(why);
+      // The one thing a student must not confirm without seeing.
+      const previewWarn = (res.status === 409 && window.NexoraStanding)
+        ? window.NexoraStanding.weightsWarning(preview) : '';
+      $('official').replaceChildren(...(previewWarn
+        ? [why, Object.assign(document.createElement('p'),
+                              {className: 'why why-warn', textContent: previewWarn})]
+        : [why]));
       $('passRules').replaceChildren();
       if (res.status === 409) {
         // One tap on something they can SEE. "Check the components below
@@ -906,7 +934,19 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     const why = document.createElement('p');
     why.className = 'why';
     why.textContent = window.NexoraStanding.standingLine(data, note);
-    box.replaceChildren(tag, num, why);
+    /* A scheme that does not add up makes the figure above it wrong, and it
+       used to be said only in a chip on the other screen's outline section.
+       `textContent`, so the scheme name the sentence quotes cannot carry
+       markup. */
+    const parts = [tag, num, why];
+    const warnText = window.NexoraStanding.weightsWarning(data);
+    if (warnText) {
+      const warn = document.createElement('p');
+      warn.className = 'why why-warn';
+      warn.textContent = warnText;
+      parts.push(warn);
+    }
+    box.replaceChildren(...parts);
 
     const rules = document.createDocumentFragment();
     (data.pass_rules || []).forEach(rule => rules.append(ruleRow(rule)));
@@ -1716,6 +1756,11 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       figure,
       el('p', null, window.NexoraStanding.standingLine(data, note)),
     ];
+    /* The what-if runs the same engine, so it carries the same warning: a
+       hypothetical worked out over a scheme that does not add up is wrong in
+       exactly the way the real figure is. */
+    const whatIfWarn = window.NexoraStanding.weightsWarning(data);
+    if (whatIfWarn) pieces.push(el('p', 'why-warn', whatIfWarn));
     /* What Nexora ASSUMED, in its own words. A misread input otherwise looks
        exactly like a surprising answer -- the reason `/api/study-plan/ask`
        returns `understood`. */

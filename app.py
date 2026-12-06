@@ -971,6 +971,11 @@ def _dashboard_course_grades(user_id, codes):
             # the lecture component fails the course.
             "status": result.get("official_status") or "",
             "failed_rule": failed or "",
+            # A card is one number and has no room for the sentence, but a
+            # figure computed over a scheme that does not add up must not sit
+            # here looking like every other card. The marker is the card's;
+            # the sentence is the title, the way `failed_rule` already works.
+            "weights_warning": (result.get("weights_suspect") or {}).get("message", ""),
         }
     return out
 
@@ -982,7 +987,11 @@ def _dashboard_course_grades(user_id, codes):
 # in the same minute. A third screen deciding for itself would be that bug with
 # one more place to look.
 _STANDING_FIELDS = ("official_grade", "letter_grade", "official_status", "mode",
-                    "completed_weight", "current_on_completed", "remaining_weight")
+                    "completed_weight", "current_on_completed", "remaining_weight",
+                    # A scheme that does not add up makes the figure beside it
+                    # wrong, so the warning travels with the figure rather
+                    # than being left to whichever screen remembers to ask.
+                    "weights_suspect")
 # What `standingNote` needs from a multi-option course, and nothing else. The
 # whole option carries its components, its pass rules and its own breakdown,
 # none of which a one-line figure reads.
@@ -6378,7 +6387,8 @@ def home():
         found = _grades.get(card.get("course"))
         if found:
             card.update(grade=found["grade"], grade_letter=found["letter"],
-                        grade_status=found["status"], grade_failed_rule=found["failed_rule"])
+                        grade_status=found["status"], grade_failed_rule=found["failed_rule"],
+                        grade_weights_warning=found.get("weights_warning") or "")
 
     course_titles = {
         "SYSC2004": "Object-Oriented Programming",
@@ -9031,9 +9041,39 @@ def _same_token(left, right):
     """
     if left == right:
         return True
+    if _ABBREVIATIONS.get(left) == right or _ABBREVIATIONS.get(right) == left:
+        return True
     longer, shorter = (left, right) if len(left) > len(right) else (right, left)
     return (len(longer) - len(shorter) == 1 and longer[:-1] == shorter
             and longer[-1] == shorter[-1])
+
+
+# An abbreviation and its expansion are the same word, and a grade book uses
+# whichever one the instructor typed. Reported from production: BIOL1103
+# publishes "Lab 1 Assignment".."Lab 4 Assignment" against a component the
+# outline calls "Laboratory", so the item stem is `lab assignment` and the
+# component's is `laboratory` -- no tier matched, and four real marks were
+# quietly left out of a component worth 40% of the course.
+#
+# **A closed LIST, never a prefix rule**, which is the whole safety argument.
+# "lab" is a prefix of "label" and of "labour", and the whole reason
+# `_stems_match` tests token boundaries rather than characters is that a
+# substring test once answered a lab requirement with a Pre-Lab Quiz mark. A
+# pair has to be an abbreviation a grade book actually uses whose expansion
+# can mean one thing: anything arguable is left to the model tier, which asks
+# the student.
+#
+# Keyed both ways by `_same_token`, so it does not matter which side the
+# outline wrote. It is reached ONLY from `_same_token`, so no stored key
+# passes through it -- `_frozen_stem` has its own implementation for exactly
+# that reason, and `_outline_date_uid` must never change.
+_ABBREVIATIONS = {
+    "lab": "laboratory",
+    "exam": "examination",
+    "assign": "assignment",
+    "assn": "assignment",
+    "tut": "tutorial",
+}
 
 
 _AGGREGATE_WORDS = ("total", "totals", "overall", "cumulative", "combined",
@@ -12477,6 +12517,115 @@ def _is_bonus_label(name, category=''):
                           f"{name or ''} {category or ''}", re.I))
 
 
+# The window a scheme's base weight has to land in. One pair of numbers,
+# because `_outline_model_validation` and the grade panels disagreeing about
+# whether 101.4% adds up would put the warning on one screen and not the
+# other -- which is this file's oldest bug wearing a new hat.
+_WEIGHT_TOTAL_LOW = 99.0
+_WEIGHT_TOTAL_HIGH = 101.0
+
+
+def _scheme_base_total(comps):
+    """(total, base) for a scheme's components; base excludes bonus weight.
+
+    A bonus is additive and never a denominator, so a scheme totalling 104
+    with a 4% bonus in it really totals 100. `_is_bonus_label` is the one
+    definition of that signal, shared with `_is_bonus_row` and
+    `_evaluate_option`.
+    """
+    total = 0.0
+    bonus = 0.0
+    for c in comps or []:
+        if not isinstance(c, dict):
+            continue
+        try:
+            weight = float(c.get('weight') or 0)
+        except (TypeError, ValueError):
+            continue
+        total += weight
+        if _is_bonus_label(c.get('name'), c.get('category')):
+            bonus += weight
+    return round(total, 2), round(total - bonus, 2)
+
+
+def _weights_do_not_total(analysis):
+    """The one answer to "do this scheme's weights add up?", or None.
+
+    Reported from production on two real courses -- one scheme totalling 124%
+    and another 108% -- both rendered as an ordinary policy with a confident
+    percentage under it. Over 100 a weight has been read twice or misread, so
+    every assessment is carrying the wrong share of the course; under 100 the
+    grade is worked out over only the part Nexora found. Either way the
+    number is wrong in a way that depends on which marks are good, which is
+    exactly the failure rule 1 exists to prevent.
+
+    **Computed fresh on every read, never stored.** Two reasons, and the
+    second decided it: a stored flag goes stale the moment `/outline/correct`
+    or `/outline/revise` changes a weight, and every policy already saved was
+    saved without it -- the `file_ext` lesson, where a check the server makes
+    repairs rows that already exist and a column added to the writer cannot.
+
+    None when there is nothing to total. "No components" and "the components
+    do not add up" are different facts, the first is already said elsewhere,
+    and a does-not-add-up warning on a course with no scheme is noise.
+    `_evaluate_pass_rules`' rule, once more.
+    """
+    if not isinstance(analysis, dict):
+        return None
+    schemes = []
+    for idx, opt in enumerate((analysis.get('grading_options') or []), 1):
+        if not isinstance(opt, dict):
+            continue
+        comps = opt.get('components') or []
+        if comps:
+            schemes.append((str(opt.get('option_name') or f'Option {idx}'), comps))
+    if not schemes:
+        comps = analysis.get('components') or []
+        if comps:
+            schemes.append(('', comps))
+    off = []
+    for label, comps in schemes:
+        total, base = _scheme_base_total(comps)
+        if _WEIGHT_TOTAL_LOW <= base <= _WEIGHT_TOTAL_HIGH:
+            continue
+        off.append({'scheme': label, 'total': total, 'base': base,
+                    'gap': abs(base - 100.0)})
+    if not off:
+        return None
+    worst = max(off, key=lambda x: x['gap'])
+    where = (f'The weights in “{worst["scheme"]}”' if worst['scheme']
+             else 'These component weights')
+    # Said only when it is load-bearing: a student who really has a bonus
+    # would otherwise read "they add up to 100%" beside a list that visibly
+    # adds up to 104 and conclude the warning itself is broken.
+    aside = ('' if abs(worst['total'] - worst['base']) < 0.005 else
+             f' (that is bonus weight excluded; with it they come to '
+             f'{worst["total"]:.2f}%)')
+    rest = ('' if len(off) == 1 else
+            f' {len(off)} of this outline’s schemes do not add up.')
+    if worst['base'] > 100.0:
+        why = (' A weight has probably been read twice or misread, so each '
+               'assessment is carrying the wrong share of this course.')
+    else:
+        why = (' Part of the course looks to be missing, so any grade here is '
+               'worked out over only the part Nexora found.')
+    return {
+        'scheme': worst['scheme'],
+        'total': worst['total'],
+        'base': worst['base'],
+        'schemes_affected': len(off),
+        # The SERVER owns the sentence. The ambiguity chip on the outline
+        # section, both grade panels and the confirm card all print this one
+        # string, so the warning cannot be worded three ways -- the
+        # `standingLine` rule, which took no per-page phrasings for exactly
+        # this reason.
+        'message': (f'{where} add up to {worst["base"]:.2f}%, not 100%{aside}.'
+                    + rest + why
+                    + ' Check them against your outline before you rely on a '
+                      'grade here.'),
+    }
+
+
 DEFAULT_TARGET_GRADE = 50.0
 
 
@@ -12672,7 +12821,12 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     records=_component_records(user_id,course,row_map)
     breakdown=_component_breakdown(rows,records)
     uncovered=_uncovered_gradebook_items(user_id,course)
-    extra={'component_rows':breakdown,'uncovered_items':uncovered}
+    # Asked here, once, so both return shapes carry it and every screen that
+    # reads this engine shows the same warning beside the same figure. A
+    # scheme that does not add up makes the number below it wrong, and until
+    # this existed it was said only in a chip on the outline section.
+    extra={'component_rows':breakdown,'uncovered_items':uncovered,
+           'weights_suspect':_weights_do_not_total(analysis)}
     options=analysis.get('grading_options') or []
     if options:
         evaluated=[_evaluate_option(opt,row_map,analysis=analysis) for opt in options]
@@ -13341,26 +13495,14 @@ def _outline_model_validation(model):
         return ['The model is not an object.']
     components=model.get('components') or []
     options=model.get('grading_options') or []
-    def _bonus_weight(comps):
-        return sum(float(c.get('weight') or 0) for c in comps if isinstance(c,dict) and
-                   re.search(r'bonus|extra\s*credit', f"{c.get('name') or ''} {c.get('category') or ''}", re.I))
     def _check_total(label, comps):
+        # Only the "there is nothing here" half. Whether the weights ADD UP is
+        # `_weights_do_not_total`, below, because the same answer has to reach
+        # the grade panels and the confirm card -- it used to be built here,
+        # per scheme, which is how a 124% scheme came to carry a warning on
+        # its outline section and a confident percentage everywhere else.
         if not comps:
             issues.append(f'{label} has no components.')
-            return
-        total=sum(float(c.get('weight') or 0) for c in comps if isinstance(c,dict))
-        if total < 99.0:
-            issues.append(f'{label} totals {total:.2f}%, not 100% — some weight appears to be missing.')
-            return
-        if total > 101.0:
-            # A scheme can legitimately total more than 100% when it includes
-            # bonus/extra-credit weight on top of the base 100% (e.g. an outline
-            # that lists "Bonus: Class Participation ... 4%" alongside components
-            # that already sum to 100%). Only flag the excess if bonus weight
-            # doesn't account for it.
-            base_total = total - _bonus_weight(comps)
-            if not (99.0 <= base_total <= 101.0):
-                issues.append(f'{label} totals {total:.2f}%, not 100% (base weight excluding any bonus components is {base_total:.2f}%).')
     if options:
         names=[]
         for idx,opt in enumerate(options,1):
@@ -13377,6 +13519,9 @@ def _outline_model_validation(model):
         _check_total('Component weights', components)
     else:
         issues.append('No grading components were detected.')
+    weights=_weights_do_not_total(model)
+    if weights:
+        issues.append(weights['message'])
     known=[]
     for c in components:
         if isinstance(c,dict): known.append(str(c.get('name') or '').lower())
@@ -20916,6 +21061,11 @@ def public_analyze_outline():
         "ok": True,
         "components": components,
         "total_weight": round(total, 2),
+        # The page used to decide this itself ("— check this against your
+        # outline"), which is a second opinion about the one question this
+        # page exists to answer. One sentence, from the server, the same one
+        # both signed-in grade panels print.
+        "weights_note": (_weights_do_not_total(parsed) or {}).get("message", ""),
         "pass_mark": parsed.get("pass_mark"),
         "rules": [str(r)[:300] for r in (parsed.get("rules") or [])][:6],
         "options": [str(o.get("option_name") or "") for o in (parsed.get("grading_options") or [])

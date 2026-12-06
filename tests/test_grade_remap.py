@@ -434,3 +434,39 @@ def test_a_course_with_no_synced_grades_is_not_a_course_it_asks_about(client, st
     out = remap(student, write=True)
     assert out == {"rows": 0, "gained": 0, "changed": 0, "cleared": 0,
                    "kept": 0, "unmapped": 0, "scheme": True, "moves": []}
+
+
+def test_the_remap_never_reaches_a_model(student, monkeypatch):
+    """The string tiers are the re-map, and the model tier is not.
+
+    CLAUDE.md's rule is that the question is never "does this call Gemini" but
+    "can anything it calls reach Gemini", and the answer here has to stay no:
+    the re-map runs over every course a student has ever taken, so a model
+    call inside it is a call per course on the path whose whole purpose is to
+    be cheap enough to run unasked. `--propose` on the script is the opt-in
+    road, and it is bounded.
+    """
+    policy(student)
+    item(student, "FinalExam", uid="bs:1", mapped="", source="none")
+
+    def explode(*args, **kwargs):
+        raise AssertionError("the re-map reached Gemini")
+    monkeypatch.setattr(nexora, "_gemini_json", explode)
+    monkeypatch.setattr(nexora, "_model_maps_gradebook_items", explode)
+    with nexora.app.app_context():
+        nexora._remap_grade_items(student, COURSE, write=True)
+    assert stored(student)[0] == "Final Exam"
+
+
+def test_an_abbreviated_item_is_repaired_by_the_remap(student):
+    """The reported BIOL1103 shape, reaching a row that already exists.
+
+    The matcher fix only helps what is scraped after it ships -- the whole
+    reason this file exists -- so the road back has to carry it too.
+    """
+    policy(student, scheme=[{"name": "Laboratory", "weight": 40, "category": "lab"},
+                            {"name": "Final Exam", "weight": 60, "category": "exam"}])
+    item(student, "Lab 1 Assignment", uid="bs:lab1", mapped="", source="none")
+    with nexora.app.app_context():
+        nexora._remap_grade_items(student, COURSE, write=True)
+    assert stored(student, "bs:lab1") == ("Laboratory", "name")

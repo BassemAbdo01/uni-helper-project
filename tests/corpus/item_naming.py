@@ -368,4 +368,46 @@ CASES = [
             "uncovered_items": [],
         },
     },
+
+    # ---------------------------------------------------------------- N11
+    {
+        "slug": "an_abbreviation_is_the_same_word_as_its_expansion",
+        "title": "BIOL1103: Lab N Assignment under a component called Laboratory",
+        "course": "NAME1011A",
+        # Reported from production. The grade book writes "Lab", the outline
+        # writes "Laboratory", and no tier could see that those are one word:
+        # the item stem is `lab assignment`, the component's is `laboratory`,
+        # and `_stems_match` tests token boundaries rather than characters --
+        # correctly, since that is what stops a Pre-Lab Quiz answering a lab
+        # requirement. So four real marks were left out of a component worth
+        # 40% of the course, and nothing said so.
+        #
+        # No categories, deliberately: a category called "Laboratory" matches
+        # the component outright and the case would pass with the rule
+        # removed, which is the trap two of these fixtures already fell into.
+        "analysis": scheme([{"name": "Laboratory", "weight": 40,
+                             "category": "lab"}, _final(60)]),
+        "definitions": [
+            definition(1, "Lab 1 Assignment", category=0, weight=None, max_points=10.0),
+            definition(2, "Lab 2 Assignment", category=0, weight=None, max_points=10.0),
+            definition(3, "Lab 3 Assignment", category=0, weight=None, max_points=10.0),
+            # The counter-case, and what makes the rule safe to ship: the
+            # pairs are a closed LIST, not a prefix rule. "lab" is a prefix of
+            # "labelling" too, and a prefix rule would file this under the
+            # laboratory component -- the "Labs 16/16" bug, which is what
+            # `_stems_match`'s token boundaries exist to prevent.
+            definition(4, "Labelling Exercise", category=0, weight=None, max_points=10.0),
+            definition(9, "Final Exam", category=0, weight=None, max_points=100.0),
+        ],
+        "values": [value(1, 10.0, 10.0), value(2, 8.0, 10.0), value(3, 6.0, 10.0),
+                   value(4, 5.0, 10.0)],
+        # (100 + 80 + 60) / 3 -- separate instances average their
+        # percentages, and the labelling exercise is not one of them.
+        "expect": {
+            "components": {"Laboratory": {"percent": 80.0, "pending": False,
+                                          "based_on": 3, "of": 3},
+                           "Final Exam": {"percent": None, "pending": True}},
+            "uncovered_items": ["Labelling Exercise"],
+        },
+    },
 ]

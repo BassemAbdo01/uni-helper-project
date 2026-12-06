@@ -169,8 +169,22 @@
       + 'calculate your grade as marks arrive.';
   }
 
+  /* "These weights add up to 124%, not 100%" -- or '' when they do.
+
+     The SENTENCE is the server's (`_weights_do_not_total`), because the same
+     warning appears on the outline section's review chips, on both grade
+     panels and on the confirm card, and four wordings of one fact is the
+     disagreement this whole module exists to remove. What lives here is the
+     accessor, so no page reaches into the field's shape and a later
+     refinement lands in one place. */
+  function weightsWarning(d) {
+    var w = d && d.weights_suspect;
+    return (w && w.message) ? String(w.message) : '';
+  }
+
   window.NexoraStanding = {
     standingNote: standingNote,
+    weightsWarning: weightsWarning,
     headlineHtml: headlineHtml,
     standingLine: standingLine,
     previewLine: previewLine,

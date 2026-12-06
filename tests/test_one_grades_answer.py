@@ -281,7 +281,10 @@ def test_the_calculator_prints_the_standing_rather_than_a_dash():
     """
     text = read(CALCULATOR)
     panel = text[text.index("$('policyCourse').textContent"):]
-    panel = panel[:panel.index("box.replaceChildren(tag, num, why)")]
+    # The anchor is the call, not its argument list: the panel gained a
+    # weights warning after this was written, so `tag, num, why` became
+    # `...parts`. Pin invariants, never measurements.
+    panel = panel[:panel.index("box.replaceChildren(")]
     assert "NexoraStanding.standingNote(data)" in panel
     assert "NexoraStanding.headlineHtml(data, note)" in panel
     assert "NexoraStanding.standingLine(data, note)" in text

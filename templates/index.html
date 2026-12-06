@@ -126,6 +126,10 @@
   color:var(--fg-2)}
 .course .grade.bad b{color:var(--red)}
 .course .grade.bad i{border-color:var(--red);color:var(--red)}
+/* `unsure` is not `bad`: the course is not failing, the scheme behind the
+   number does not add up. The figure keeps its own colour -- it is still the
+   best Nexora has -- and only the chip beside it says to check. */
+.course .grade.unsure i{border-color:var(--amber);color:var(--amber)}
 .nonacad{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
 .nonacad summary{cursor:pointer;font-family:var(--mono);font-size:10px;letter-spacing:.08em;
   text-transform:uppercase;color:var(--fg-3)}
@@ -461,10 +465,15 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line-2);border
                     component fails the course.
                   #}
                   {% if c.grade is defined and c.grade is not none %}
-                    <span class="grade{% if c.grade_status == 'FAIL' %} bad{% endif %}"
-                          {% if c.grade_failed_rule %}title="{{ c.grade_failed_rule }}"{% endif %}>
+                    {# A scheme that does not total 100% makes this figure
+                       wrong, so the card says so rather than printing the
+                       number like any other. One word, because a card has
+                       room for one; the server's own sentence is the title,
+                       exactly as `grade_failed_rule` already works. #}
+                    <span class="grade{% if c.grade_status == 'FAIL' %} bad{% elif c.grade_weights_warning %} unsure{% endif %}"
+                          {% if c.grade_weights_warning %}title="{{ c.grade_weights_warning }}"{% elif c.grade_failed_rule %}title="{{ c.grade_failed_rule }}"{% endif %}>
                       <b>{{ '%.1f'|format(c.grade) }}%</b>
-                      {% if c.grade_status == 'FAIL' %}<i>FAIL</i>{% elif c.grade_letter %}<i>{{ c.grade_letter }}</i>{% endif %}
+                      {% if c.grade_status == 'FAIL' %}<i>FAIL</i>{% elif c.grade_weights_warning %}<i>CHECK</i>{% elif c.grade_letter %}<i>{{ c.grade_letter }}</i>{% endif %}
                     </span>
                   {% endif %}
                   <span class="foot">

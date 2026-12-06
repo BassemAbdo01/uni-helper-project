@@ -502,3 +502,49 @@ def test_a_course_codes_digits_are_not_an_instance_number():
     assert placed("SYSC2004A Lab 09", "Lab 9", "Lab 10") == "Lab 9"
     # Four digits exactly, and the item keeps a three-digit number of its own.
     assert nexora._item_index("Test 100") == 100
+
+
+def test_an_abbreviation_reaches_the_component_that_spells_it_out():
+    """Reported from production. BIOL1103 publishes "Lab 1 Assignment"..
+    "Lab 4 Assignment" against a component the outline calls "Laboratory", so
+    the item stem is `lab assignment` and the component's is `laboratory`.
+    `_stems_match` compares token by token -- which is what stops a Pre-Lab
+    Quiz answering a lab requirement -- so nothing could see that those are
+    one word, and four marks were left out of a component worth 40% of the
+    course."""
+    assert placed("Lab 1 Assignment", "Laboratory") == "Laboratory"
+    assert placed("Lab 4 Assignment", "Laboratory") == "Laboratory"
+    # Either side may be the abbreviated one: the grade book writes whichever
+    # the instructor typed and so does the outline.
+    assert placed("Laboratory 2", "Labs") == "Labs"
+    assert placed("Final Examination", "Final Exam") == "Final Exam"
+    assert placed("Assn 3", "Assignments") == "Assignments"
+
+
+def test_the_pairs_are_a_closed_list_and_never_a_prefix_rule():
+    """The whole safety argument. "lab" is a prefix of "label", "labelling"
+    and "labour", and a prefix rule would file every one of them under the
+    laboratory component -- the "Labs 16/16" bug, where a quiz answered a lab
+    requirement for a student with no lab marks at all."""
+    assert placed("Labelling Exercise 1", "Laboratory") is None
+    assert placed("Labour Economics Essay", "Labs") is None
+    assert nexora._same_token("lab", "label") is False
+    assert nexora._same_token("lab", "laboratory") is True
+
+
+def test_a_word_in_front_still_changes_the_assessment():
+    """The abbreviation rule works one token at a time, so it cannot widen
+    `_stems_match` into containment. A pre-lab quiz is not a laboratory mark
+    whichever way either name is spelled."""
+    assert placed("Pre-Lab Quiz 1", "Laboratory") is None
+    assert placed("Pre-Lab Quiz 1", "Labs") is None
+
+
+def test_no_stored_key_passes_through_the_abbreviation_rule():
+    """`_outline_date_uid` is the only place a stem is written to the
+    database and its whole job is to be stable -- a changed key silently
+    un-dismisses a calendar entry the student deleted. `_frozen_stem` has its
+    own implementation for exactly that reason, and the abbreviation list is
+    reached only from `_same_token`."""
+    assert nexora._frozen_stem("Lab 1 Assignment") == "lab assignment"
+    assert nexora._frozen_stem("Laboratory") == "laboratory"
