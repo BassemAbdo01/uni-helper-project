@@ -5283,6 +5283,53 @@ query (`@container`, with the media query kept as a fallback) and by dropping
 `overflow-wrap:anywhere`, which lets a column's min-content width fall to a
 single character.
 
+## A diagnostic that could not see what it was diagnosing
+
+2026-12-06, an hour after the above. All three `explain_grade_mapping` runs
+against production came back "courses with a gap: 0, items with no home: 0",
+on the three courses the audit had just named. ELEC2607A's Final Exam (50)
+and two midterms (20 each) are recorded as `nofit`; the explainer said there
+was nothing to explain.
+
+It decided what counted as a gap with `_map_survives_a_sync`, verbatim, and
+the comment beside that line said so proudly: "the sync's own rule". That is
+the right rule for the sync — it answers *may the next import overwrite
+this*, and `nofit` is True for it because `nofit` is the record that a model
+was asked. It is the wrong rule for a diagnostic, where "a model was asked
+and declined" is the question rather than the answer. Reusing one definition
+is right when the two callers are asking the same question, and these were
+not. The measurement a diagnostic cannot distinguish from a clean run is the
+same failure as the probe that could not distinguish a real D2L route from an
+invented one.
+
+`--include-decided` now explains those rows, and it is the default when
+`--course` is given: asking about one course is asking why its items are
+where they are. The sweep across every course keeps the old view, because
+there the settled rows are noise. The row's stored state — `map_source`,
+`mapped_to`, `suggested_to`, and whether `_item_must_be_placed` covers it —
+is printed beside the tier output, since the two together are the answer and
+the gap between them is the bug.
+
+`_item_must_be_placed` is applied where a model answers, so rows filed before
+it existed keep `nofit` until their outline is re-analysed.
+`remap_grade_items.py --reopen-nofit` is the one-off. It is a relabel and
+nothing more: no mapping is made, no mark moves, `_apply_synced_grades` is
+not called, and student answers are out of reach by construction because the
+query asks for `map_source == 'nofit'`. Both states already render in
+`#markUnplaced`, so what it actually buys is an honest state in the database
+and a row in the audit script's "unplaced, and too big to leave" list.
+
+`find_unreadable_components.py` counts the other one. The name validator runs
+at analysis time and cannot reach a policy already saved, so how many courses
+carry an `out of 12)` is a number nobody had. It walks options as well as the
+component list — a scheme can state a component only inside one — dedupes by
+name so a component repeated across four options counts once, and reports how
+many synced marks are filed under each, which is what decides whether a given
+course matters today. No `--apply`: renaming is a guess about what the
+outline said and dropping it loses the weight, which is why
+`_flag_unreadable_component_names` flags rather than fixes. The repair is a
+re-read.
+
 ## Conventions
 
 - Match the surrounding style in `app.py` — it is dense and compact in places;

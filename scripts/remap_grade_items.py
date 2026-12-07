@@ -85,6 +85,68 @@ def _is_confirmed(nexora, user_id, course):
         return False
 
 
+def _reopen_nofit(nexora, write, out_path=""):
+    """Relabel `nofit` as `unplaced` wherever the item is too big to leave.
+
+    `_item_must_be_placed` is applied at the moment a model answers, so rows
+    that were filed before it existed keep `nofit` until their outline is
+    re-analysed -- ELEC2607A's Final Exam (50) and two midterms (20 each),
+    ECOR1034B's two 10% class activities. This is the one-off that brings
+    them forward without waiting for a re-read.
+
+    **It is a relabel and nothing more.** No mapping is made, no mark moves,
+    no mark is cleared, and `_apply_synced_grades` is not called -- there is
+    nothing new to apply, because an unplaced item is by definition filed
+    nowhere. What changes is which state the row is in, and therefore whether
+    `audit_model_mappings.py` lists it and how the Grades tab sorts and words
+    it. Both states already render in `#markUnplaced`.
+
+    Student answers are out of reach by construction: the query asks for
+    `map_source == 'nofit'`, and `_STUDENT_DECIDED_MAP` is 'student'/'skip'.
+    """
+    rows = (nexora.SyncedGrade.query
+            .filter(nexora.SyncedGrade.map_source == "nofit")
+            .order_by(nexora.SyncedGrade.user_id, nexora.SyncedGrade.course_full,
+                      nexora.SyncedGrade.name).all())
+    moving = [r for r in rows if nexora._item_must_be_placed(r)]
+    lines = ["# Reopening `nofit` on items too big to leave", "",
+             "%d rows are `nofit`. **%d** %s `unplaced`; the other %d stay as "
+             "they are -- an orientation quiz worth nothing is exactly what "
+             "`nofit` is for."
+             % (len(rows), len(moving),
+                "have been relabelled" if write else "would be relabelled",
+                len(rows) - len(moving)),
+             "",
+             "Nothing is mapped and no mark moves. This changes which STATE a "
+             "row is in, so the audit script lists it and the Grades tab leads "
+             "with it; both states already appear under \"marks Nexora could "
+             "not place\".",
+             ""]
+    for row in moving:
+        weight = nexora._lms_float(row.course_weight)
+        lines.append("- **%s** (user %s): %r%s"
+                     % (row.course_full, row.user_id, str(row.name or ""),
+                        "" if weight is None else " worth %g%%" % weight))
+    if not moving:
+        lines.append("- nothing to reopen.")
+    lines.append("")
+    if write:
+        for row in moving:
+            row.map_source = "unplaced"
+            row.suggested_to = ""
+        nexora.db.session.commit()
+        lines.append("Written.")
+    else:
+        lines.append("Dry run: nothing was written. Re-run with `--apply`.")
+    report = "\n".join(lines)
+    print(report)
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(report + "\n")
+        print("\nwritten to %s" % out_path)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database-url", default="")
@@ -100,6 +162,11 @@ def main():
                              "model (needs --apply, and spends Gemini quota)")
     parser.add_argument("--propose-max", type=int, default=20,
                         help="courses to ask a model about, at most")
+    parser.add_argument("--reopen-nofit", dest="reopen_nofit",
+                        action="store_true",
+                        help="relabel `nofit` as `unplaced` on every item "
+                             "`_item_must_be_placed` covers. Does nothing "
+                             "else; honours --plan/--apply.")
     args = parser.parse_args()
 
     # Refused rather than resolved: one of these two writes, and picking a
@@ -153,6 +220,9 @@ def main():
             print("read-only: %s" % ("enforced by the driver" if guarded
                                      else "NOT enforced (not Postgres) -- "
                                           "nothing is assigned either way"))
+
+        if args.reopen_nofit:
+            return _reopen_nofit(nexora, write, args.out)
 
         # Every (student, course) that has a synced grade book, which is not
         # the same set as every course with a policy: a grade book is stored

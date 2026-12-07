@@ -314,6 +314,16 @@ argument** — a name that matches outright is never reinterpreted.
   bounded by `--propose-max`.
 - `scripts/explain_grade_mapping.py` answers **why** an item has nowhere to go,
   per item and per component, calling the real functions. No `--apply`.
+  **`_map_survives_a_sync` is the SYNC's rule and must not decide what a
+  DIAGNOSTIC skips** — it keeps `nofit`, so the explainer hid exactly the rows
+  it was asked about and printed `0`. `--include-decided`, on by default with
+  `--course`, and the row's stored state is printed beside the tiers.
+- `remap_grade_items.py --reopen-nofit` relabels `nofit` → `unplaced` wherever
+  `_item_must_be_placed` holds, for rows filed before that rule existed. A
+  relabel only: nothing is mapped, no mark moves, `--plan` first.
+- `scripts/find_unreadable_components.py` counts saved analyses carrying a name
+  `_component_name_is_readable` refuses, options included, with how many marks
+  are filed under it. Read-only, **no `--apply`** — the repair is a re-read.
 - `scripts/audit_model_mappings.py` lists every model-applied mapping and
   **reports, never decides**, two shapes: a possible double count (≥3 rows,
   maxima sum, `_split_total_from_parts` declined) and "not obviously graded" —

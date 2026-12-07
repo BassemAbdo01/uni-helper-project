@@ -9,6 +9,15 @@ measurement you can act on.
     venv/Scripts/python.exe scripts/explain_grade_mapping.py --plan
     venv/Scripts/python.exe scripts/explain_grade_mapping.py --user 1 --course BIOL1103
 
+**A row a model already decided is the question, not the answer.** This used
+to skip anything `_map_survives_a_sync` kept, which is the SYNC's rule -- it
+answers "may the next import overwrite this", and `nofit` is True for it. So
+every item a model had declined was filtered out as settled, and ELEC2607A
+came back "items with no home : 0" on a course whose Final Exam (50) and two
+midterms (20 each) had none. `--include-decided` explains them, and it is the
+DEFAULT when `--course` is given: asking about one course is asking why its
+items are where they are.
+
 It writes nothing, ever. There is no `--apply`: this answers a question, and
 the answer to it is a change to the matcher, which belongs in `app.py` behind
 a corpus case -- not in a script that patches rows.
@@ -125,7 +134,22 @@ def main():
                         help="stop after this many courses")
     parser.add_argument("--max-items", type=int, default=8,
                         help="items explained per course (the rest are counted)")
+    parser.add_argument("--include-decided", dest="include_decided",
+                        action="store_true", default=None,
+                        help="explain items a model already settled "
+                             "(nofit/unplaced/unsure) and ones only a model "
+                             "placed. ON by default when --course is given.")
+    parser.add_argument("--only-undecided", dest="include_decided",
+                        action="store_false",
+                        help="the sweep's view: skip anything already settled.")
     args = parser.parse_args()
+
+    # Asking about ONE course is asking "why is this item where it is", and
+    # the answer "a model settled it" is the thing being questioned. Asking
+    # about every course is asking "what is still broken", and there the
+    # settled rows are noise. So the default follows the question.
+    if args.include_decided is None:
+        args.include_decided = bool(args.course)
 
     if args.database_url:
         os.environ["DATABASE_URL"] = args.database_url
@@ -195,29 +219,57 @@ def main():
             tool_index = nexora._tool_item_index(user_id, course)
             gaps = []
             for row in rows:
-                # A mapping the student settled, or a model's that still
-                # points at a live component, is not a gap -- it is an answer.
-                # The sync's own rule, verbatim.
-                if nexora._map_survives_a_sync(row, component_keys):
+                source = str(row.map_source or "")
+                # A student's answer is never a gap, in either mode. They were
+                # asked and they answered; there is no tier to explain.
+                if source in nexora._STUDENT_DECIDED_MAP:
                     continue
-                mapped, _how, _uid = nexora._map_grade_item(
+                # **`_map_survives_a_sync` is the SYNC's rule, and borrowing
+                # it here was the bug.** It answers "may the next import
+                # overwrite this", and `nofit` is True for it -- the record
+                # that a model was asked. So every row a model had declined
+                # was skipped as settled, and ELEC2607A's Final Exam (50),
+                # Midterm 1 and Midterm 2 (20 each) came back as "items with
+                # no home : 0" on a course where three of them had none. A
+                # diagnostic that filters out exactly the rows being asked
+                # about reports zero whatever is wrong with them.
+                if not args.include_decided and nexora._map_survives_a_sync(
+                        row, component_keys):
+                    continue
+                mapped, how, _uid = nexora._map_grade_item(
                     {"tool_item_id": row.tool_item_id, "name": row.name,
                      "category_name": row.category_name},
                     catalogue, tool_index)
-                if not mapped:
-                    gaps.append(row)
+                if mapped and not args.include_decided:
+                    continue
+                if mapped and source != "model" and row.mapped_to:
+                    # A string tier can reach it and that is where it sits.
+                    # Nothing to explain.
+                    continue
+                gaps.append((row, mapped, how))
             if not gaps:
                 continue
             courses_with_gaps += 1
-            items_uncovered += len(gaps)
-            say("%s (user %s): %d of %d items have nowhere to go"
-                % (course, user_id, len(gaps), len(rows)))
+            items_uncovered += sum(1 for _r, mapped, _h in gaps if not mapped)
+            say("%s (user %s): %d of %d items no string tier can place"
+                % (course, user_id,
+                   sum(1 for _r, mapped, _h in gaps if not mapped), len(rows)))
             say("  components on the sheet: %s"
                 % ", ".join(repr(c["name"]) for c in catalogue))
-            for row in gaps[:args.max_items]:
+            for row, mapped, how in gaps[:args.max_items]:
                 say("  item %r  (category %r, tool id %s)"
                     % (str(row.name or ""), str(row.category_name or ""),
                        row.tool_item_id or "none"))
+                # What the ROW says about itself, beside what the tiers say.
+                # Two different facts, and the whole reason this run exists.
+                say("    stored   map_source=%r mapped_to=%r suggested_to=%r%s"
+                    % (str(row.map_source or ""), str(row.mapped_to or ""),
+                       str(row.suggested_to or ""),
+                       "  [must be placed: too heavy or an exam]"
+                       if nexora._item_must_be_placed(row) else ""))
+                if mapped:
+                    say("    tiers    a string tier CAN place it now: %r (%s)"
+                        % (mapped, how))
                 for line in _explain_item(nexora, row, catalogue, tool_index):
                     say(line)
             if len(gaps) > args.max_items:
@@ -227,6 +279,9 @@ def main():
 
         say("courses with a gap : %d" % courses_with_gaps)
         say("items with no home : %d" % items_uncovered)
+        say("decided rows       : %s"
+            % ("explained too (--include-decided)" if args.include_decided
+               else "skipped (pass --include-decided to explain them)"))
 
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
