@@ -5409,6 +5409,116 @@ saying out loud that those marks are expendable. `--apply` calls
 the document is a decision, and `auto=True` would have it refuse as an unasked
 reading of a policy already on file.
 
+## Two true numbers and the wrong question
+
+2026-12-09, from Bassem reading production in a browser. Seven findings, and
+the first two are the same mistake in two places: a real number, correctly
+computed, answering something nobody asked.
+
+**The conflict box compared a typed mark against one ROW.** SYSC2310's Grades
+tab said "Midterm — you entered 24/25, Brightspace posted 30/30" and
+"Assignments — you entered 10/10, Brightspace posted 20/20". Both Brightspace
+figures are really in the gradebook. Neither is the comparison being offered:
+30/30 is `Mid_Last_Question`, one question inside a midterm whose total is
+`Midterm_Total` 87/90, and 20/20 is `Assignment 0`, one of six that average
+to 97%. The projection walked the rows, took the first one flagged for the
+component, and printed its points — so the student was being asked to choose
+between their own mark and a fragment of the thing it stood for.
+
+`_lms_component_view` is the fix, and it is the same aggregation the sheet is
+written with: `_aggregate_component` over the component's whole group, so
+total-over-parts, averaged instances and drop rules all apply, and the figure
+shown is exactly what `_apply_synced_grades` will store if the student picks
+it. It carries `_how_this_was_calculated`'s sentence with it — "read from
+Midterm_Total, the total; its parts are not added again" — because a student
+choosing between two numbers needs to know which comparison each one is. The
+two buttons are new as well: the resolve route has existed since the
+two-table design went in and nothing had ever called it, so the screen could
+state a disagreement and offer no way to settle it.
+
+**A typed mark was reported as a final result.** The same course said "PASS ·
+every assessment is marked", because its owner had typed a final exam mark in
+to see what he needed. Every component had a score, so `remaining <= 0`, so
+there was an official grade, so the pass rules were answered and the course
+was finished. Nothing in the arithmetic was wrong; the input was a plan.
+
+`_marks_waiting_on_the_lms` asks the gradebook, which knows precisely: the
+item exists and `_grade_is_released` says nothing has been posted against it.
+That blocks `official_grade` on both engine paths — no PASS, no FAIL, no
+"every assessment is marked" — while leaving the figure on screen, because
+planning with a typed mark is most of what the calculator is for. What
+changes is the row: "You entered this. Brightspace hasn't posted it yet",
+named off the rows so a Canvas student reads Canvas.
+
+The third condition is the one that makes it safe. `source='manual'` is the
+student having been ASKED and having said the mark is theirs, and it is
+excluded — without that, a course whose instructor never posts to Brightspace
+would sit at INCOMPLETE for ever with nothing the student could do about it.
+The row's own button is that answer: "It is final, use mine".
+
+**A proposal nobody will ever be offered was still on offer.** "Pre-Lab Quiz 1
+→ Labs? [Yes]" survived `_component_is_buried_in_item` shipping, because the
+rule is applied where a model ANSWERS and that row answered weeks earlier.
+`suggested_to` is a one-tap Yes, which makes a stale proposal a one-tap wrong
+answer. `_suggestion_that_still_stands` re-checks it on READ — the
+`_weights_do_not_total` pattern, because a rule that only reaches rows
+written after it is a rule half the accounts never get — and the next sync
+takes it off the column so `audit_model_mappings.py` stops reporting it.
+
+**"This outline was read by a smaller model than usual."** Removed from the
+Grades tab on 2026-12-06 and still in production, because it was never on the
+page: it was appended to `ambiguities`, which is the one list a student is
+meant to read line by line. It asks them to be more careful without saying
+what about, and which model answered is a fact about Nexora's quota. The log
+line, the `/admin/health` entry and the confidence cap stay.
+`tests/test_policy_review.py` had pinned the sentence's existence; it now
+pins its absence, which is the stronger invariant.
+
+**The confirm card was inside the collapsed audit.** Bassem asked for the
+unsettled items to appear in the one-tap "Does this look right?" card,
+because that is the moment they are for — and they were only in the collapsed
+"How Nexora read your outline" section, which is below the button and which
+nobody opens once the button has been tapped. Reading the template to put
+them in the card turned up something worse: the card itself, the ambiguities
+and the Looks right button were all inside `<details id="outlineDetail">`,
+closed by default. An unconfirmed course reports no grade at all — the engine
+refuses — so confirming is that course's only useful action, and it was one
+click away behind a toggle labelled as an audit. The card now sits above the
+marks; the editable chips stay behind the toggle, which "Something's wrong"
+opens. `_ambiguity_lines` is one definition for both places, four lines in
+the card with a count of the rest.
+
+**Clicking a course on the Grades page opened a second grade screen.** The
+rail's Grades link is a term overview, and drilling into a card rendered this
+page's own calculator: Step 1/2/3, an upload box, four big cards, "Fix this
+scheme", "Ask about this outline". That is the workspace's Grades tab written
+a second time and longer — and a second implementation of a grade screen is
+what most of this file is about. Rather than extract the compact tab into a
+partial and leave two client-side engines in place, `?course=X` now redirects
+to `/course/X?tab=grades`: one layout, one implementation, maintained in one
+file. `what_if=1` keeps the hypothetical workbench here, because a what-if
+must save nothing and the workspace's rows save as you type.
+
+The picker's non-academic filter is the same `is_hidden` problem as the
+dashboard's: `_looks_non_academic` is consulted only when a row is CREATED,
+so every account imported before it still lists its EHS, AODA and
+orientation shells. Read fresh here, and never over a course carrying a
+policy or a mark — the two failure modes are not symmetric, and hiding a
+course a student is actually using loses them their grades.
+
+**"Needs fetching or upload", beside the document the university filed.**
+Brightspace files the outline as a PDF and its content API hands over a title
+and a description, never the document, so the row arrived with an empty
+`content_text` and the page asked the student to upload a file it could see
+the link to. The fetch can only happen in the browser, signed in, which is
+why there is an extension; what must not move there is the decision.
+`_outline_bodies_to_fetch` names the document on the server — finder
+`confident`, body under `_OUTLINE_BODY_MIN`, `_lms_link` allowing the URL,
+one document per course — and rides back on `/api/sync/content` as
+`fetch_bodies`. The extension calls the `fetchAndProcessLecture` it already
+had and decides nothing, which is the same split as every other line that
+interprets an LMS payload, and a test reads its source to say so.
+
 ## Conventions
 
 - Match the surrounding style in `app.py` — it is dense and compact in places;

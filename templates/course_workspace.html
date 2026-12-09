@@ -190,6 +190,11 @@
       background:none;border:0;padding:0;border-radius:0}
     .gc-row .save-state.is-dirty{color:#EFC584}
     .gc-row .gc-warn{grid-column:1/-1;margin:2px 0 0;font-size:11px;color:#E3A99B}
+    /* Calm, not red: "you typed this and the gradebook has not answered yet"
+       is a fact about the mark, not a warning about the course. */
+    .gc-row .gc-provisional{color:#C8BFAE}
+    .gc-provisional-ok{margin-left:4px;padding:0;border:0;background:none;
+      color:#E8B964;font:inherit;text-decoration:underline;cursor:pointer}
     .gc-row-rule{grid-template-columns:minmax(0,1fr) auto}
     .gc-rule-note{font-size:12px;color:#857E74}
     .gc-members{margin:0 0 8px 12px;border-left:1px solid #2A251F;padding-left:12px}
@@ -247,12 +252,25 @@
     .mark-conflicts{margin:0 0 14px;padding:12px 14px;border:1px solid #8A6A2F;border-radius:14px;background:#1E1B17}
     .conflict-list b{font-variant-numeric:tabular-nums}
     .conflict-list .meta{display:block;font-size:11px;margin:2px 0 7px}
+    .conflict-list .cf-pick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+    .conflict-list .cf-pick .action{font-size:12px;padding:5px 10px}
     /* The picker is not pre-selected to anything, so it has to look like a
        question rather than a setting that already has a value. */
     .up-pick{width:100%;max-width:320px;padding:6px 9px;border-radius:9px;border:1px solid #4A4336;background:#1C1A16;color:#F6DFB8;font:inherit;font-size:12px}
     .up-pick:disabled{opacity:.55}
     /* Sentences, not chips: a chip in a grid whose last column holds prose
        renders one word per line at widths no media query sees. */
+    /* Inside the confirm card. Calm: a left rule and the ordinary text
+       colour, because a question about an outline is not a warning about a
+       course -- the trust strip's reasoning. */
+    .pp-amb{margin:10px 0 0;padding:9px 0 0;border-top:1px solid #312C25}
+    .pp-amb>b{display:block;font-size:12px;color:#E4D9C6;font-weight:600}
+    .pp-amb ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:5px}
+    .pp-amb li{font-size:12px;line-height:1.5;color:#C8BFAE;padding-left:9px;
+      border-left:2px solid #4A4336}
+    .pp-amb .meta{display:block;margin-top:6px;font-size:11px}
+    .pp-amb-stop>b{color:#F6DFB8}
+    .pp-amb-stop .action{margin-top:8px;font-size:12px;padding:5px 10px}
     .ambiguity-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:7px}
     .ambiguity-list li{padding:9px 12px;border-left:2px solid #8A6A2F;background:#1E1B17;border-radius:0 11px 11px 0;color:#F6DFB8;line-height:1.5;font-size:13px}
     @media(max-width:800px){.section-title-row{display:block}.best-policy{display:inline-block;margin-top:8px}.official-status{grid-template-columns:1fr}.mark-help{max-width:100%}.simple-target{grid-template-columns:1fr}.grade-headline .official-status>strong{font-size:34px}}
@@ -595,6 +613,104 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
              slash between two boxes, said twice that marks save themselves,
              and sat between the grade and the marks on every visit for ever.
              The boxes are a mark and an "out of"; the placeholder says so. #}
+          <!-- THE CONFIRM CARD, above the marks and OUT of the
+               collapsed audit. It was inside <details id="outlineDetail">,
+               which is closed by default: an unconfirmed course reports no
+               grade at all (the engine refuses), so "Does this look right?"
+               is that course's only useful action -- and it was one click
+               away behind a toggle labelled as an audit. Confirming has to
+               be one tap on something they can SEE. The editable chips stay
+               behind the toggle, which is what "Something's wrong" opens. -->
+            {% if not is_confirmed %}
+            {# ONE TAP, on something they can see.
+               The groups below ask a student to audit every component, every
+               pass rule and every piece of detected grading logic as editable
+               chips, with the button underneath. That is a review form, and a
+               review form on the first screen of a new account is the rule-2
+               failure: if a new user needs it explained, it is broken.
+               What actually answers "is this right" is the OUTCOME -- the
+               scheme in a line, and where any marks exist, where it puts
+               them. The audit is still one click away for the student who
+               wants it, which is what "Something's wrong" opens. #}
+            <div class="policy-preview" id="policyPreview">
+              <div class="pp-scheme">
+                {% set _total = policy_components|map(attribute='weight')|map('float')|sum %}
+                <b>{{ policy_components|length }} component{{ '' if policy_components|length == 1 else 's' }}</b>{% if policy_components %}, totalling {{ _total|round(0)|int }}%{% endif %}{% if outline_analysis.get('pass_mark') is not none %} · pass mark {{ outline_analysis.get('pass_mark')|float|round(0)|int }}%{% endif %}{% if options %} · {{ options|length }} grading schemes{% endif %}
+              </div>
+              <ul class="pp-list">
+                {% for c in policy_components %}
+                <li><span>{{ c.name }}</span><b>{{ c.weight|float|round(0)|int }}%</b></li>
+                {% endfor %}
+              </ul>
+              {# Filled by `window.NexoraStanding.previewLine` -- the same
+                 engine result the panel below the marks reads, so the figure
+                 here cannot disagree with the figure they get after
+                 confirming. Empty until the script runs, never a guess. #}
+              <p class="pp-line" id="policyPreviewLine"></p>
+              {# Hidden with the ATTRIBUTE and given no class that sets
+                 `display` -- the `#courseState` trap. `.pp-warn` sets colour
+                 and margin only. #}
+              <p class="pp-warn" id="policyPreviewWarn" hidden></p>
+              {% if conf_label == 'low' %}
+              {# The checkbox that used to gate this button asked the student
+                 to tick "I reviewed the source" -- a second tap, and a claim
+                 they had no way to have made, since the source was not on
+                 screen. Saying plainly that Nexora is unsure, with the
+                 ambiguities listed below, is one tap and the honest version
+                 of the same warning. #}
+              <p class="pp-warn">Nexora is not confident about this reading. Please check the weights above against your outline before confirming.</p>
+              {% endif %}
+              {# WHAT THE OUTLINE DID NOT SETTLE, here, where the student is
+                 deciding. These were only in the collapsed detail below --
+                 which is the section nobody opens once the button has been
+                 tapped, so the list written for the moment of deciding was
+                 the one thing not on screen at that moment. One line each,
+                 the longest ones trimmed, and the rest stays where it was.
+                 Calm, not red: these are questions about an outline, not
+                 warnings about a course. #}
+              {% if policy_ambiguities %}
+              <div class="pp-amb">
+                <b>Nexora could not settle {{ policy_ambiguities|length }} thing{{ '' if policy_ambiguities|length == 1 else 's' }} from your outline</b>
+                <ul>
+                  {% for line in policy_ambiguities[:ambiguity_card_max] %}
+                  <li>{{ line if line|length <= 160 else line[:159] ~ '…' }}</li>
+                  {% endfor %}
+                </ul>
+                {% if policy_ambiguities|length > ambiguity_card_max %}
+                <span class="meta">{{ policy_ambiguities|length - ambiguity_card_max }} more under &ldquo;How Nexora read your outline&rdquo;.</span>
+                {% endif %}
+              </div>
+              {% endif %}
+              {# A name Nexora could not read BLOCKS confirming (409,
+                 `needs_reread`). Saying so here, with the way out, beats a
+                 one-tap button that answers with an alert. #}
+              {% if unreadable_components %}
+              <div class="pp-amb pp-amb-stop">
+                <b>This reading needs another pass before it can be confirmed</b>
+                <ul><li>{{ unreadable_names_sentence }}</li></ul>
+                <button class="action" type="button" id="ppRereadBtn">Read the outline again</button>
+              </div>
+              {% endif %}
+            </div>
+            {% endif %}
+            {% if not is_confirmed %}
+            <div class="policy-review-actions">
+              <div class="policy-review-buttons">
+                {# No `disabled`. It used to require the acknowledge checkbox
+                   for a low-confidence reading, which meant the primary
+                   action on a new account's first screen was dead until a
+                   checkbox nobody reads was ticked -- and the warning is
+                   stated in the preview above instead, where it is read. #}
+                <button class="action" id="confirmOutlinePolicy" type="button">Looks right</button>
+                <button class="action-ghost" id="toggleEditPolicy" type="button">Something's wrong</button>
+              </div>
+              <div id="editPolicyPanel" hidden>
+                <p class="meta">The weights and requirements are now editable under &ldquo;How Nexora read your outline&rdquo; below — click any one of them. This fixes a wrong number; for a wrong structure (missing scheme, wrong components entirely), upload a corrected outline instead, which replaces this one.</p>
+                <button class="action" id="savePolicyCorrections" type="button">Save corrections</button>
+                <div id="policyCorrectionStatus" class="meta"></div>
+              </div>
+            </div>
+            {% endif %}
           <div class="grade-components gc-rows" id="gradeRows">
             {% for grp in grade_groups %}
             {% set g = grp.parent %}
@@ -745,47 +861,6 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
 <p class="meta">Nexora's reading of your outline. Check it against the document if a figure looks wrong.</p></div>
             </div>
 
-            {% if not is_confirmed %}
-            {# ONE TAP, on something they can see.
-               The groups below ask a student to audit every component, every
-               pass rule and every piece of detected grading logic as editable
-               chips, with the button underneath. That is a review form, and a
-               review form on the first screen of a new account is the rule-2
-               failure: if a new user needs it explained, it is broken.
-               What actually answers "is this right" is the OUTCOME -- the
-               scheme in a line, and where any marks exist, where it puts
-               them. The audit is still one click away for the student who
-               wants it, which is what "Something's wrong" opens. #}
-            <div class="policy-preview" id="policyPreview">
-              <div class="pp-scheme">
-                {% set _total = policy_components|map(attribute='weight')|map('float')|sum %}
-                <b>{{ policy_components|length }} component{{ '' if policy_components|length == 1 else 's' }}</b>{% if policy_components %}, totalling {{ _total|round(0)|int }}%{% endif %}{% if outline_analysis.get('pass_mark') is not none %} · pass mark {{ outline_analysis.get('pass_mark')|float|round(0)|int }}%{% endif %}{% if options %} · {{ options|length }} grading schemes{% endif %}
-              </div>
-              <ul class="pp-list">
-                {% for c in policy_components %}
-                <li><span>{{ c.name }}</span><b>{{ c.weight|float|round(0)|int }}%</b></li>
-                {% endfor %}
-              </ul>
-              {# Filled by `window.NexoraStanding.previewLine` -- the same
-                 engine result the panel below the marks reads, so the figure
-                 here cannot disagree with the figure they get after
-                 confirming. Empty until the script runs, never a guess. #}
-              <p class="pp-line" id="policyPreviewLine"></p>
-              {# Hidden with the ATTRIBUTE and given no class that sets
-                 `display` -- the `#courseState` trap. `.pp-warn` sets colour
-                 and margin only. #}
-              <p class="pp-warn" id="policyPreviewWarn" hidden></p>
-              {% if conf_label == 'low' %}
-              {# The checkbox that used to gate this button asked the student
-                 to tick "I reviewed the source" -- a second tap, and a claim
-                 they had no way to have made, since the source was not on
-                 screen. Saying plainly that Nexora is unsure, with the
-                 ambiguities listed below, is one tap and the honest version
-                 of the same warning. #}
-              <p class="pp-warn">Nexora is not confident about this reading. Please check the weights above against your outline before confirming.</p>
-              {% endif %}
-            </div>
-            {% endif %}
 
             {# Hidden with the ATTRIBUTE and given no class that sets display:
                `.policy-review-group{display:...}` would out-rank `[hidden]`,
@@ -841,26 +916,12 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
                heading says what they are FOR: these are the things the
                outline left open, so the student is the only one who can
                settle them. #}
-            {% if outline_analysis.get('ambiguities') %}<div class="policy-review-group"><h5>What the outline did not settle</h5><ul class="ambiguity-list">{% for item in outline_analysis.get('ambiguities') %}<li>{% if item is mapping %}{{ item.get('description') or item.get('message') or (item.values()|list|join(' — ')) }}{% else %}{{ item }}{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+            {# The same lines the confirm card prints, in full -- one
+               definition on the server (`_ambiguity_lines`), because two
+               templates formatting one list differently is how the same fact
+               comes to read as two. #}
+            {% if policy_ambiguities %}<div class="policy-review-group"><h5>What the outline did not settle</h5><ul class="ambiguity-list">{% for line in policy_ambiguities %}<li>{{ line }}</li>{% endfor %}</ul></div>{% endif %}
 
-            {% if not is_confirmed %}
-            <div class="policy-review-actions">
-              <div class="policy-review-buttons">
-                {# No `disabled`. It used to require the acknowledge checkbox
-                   for a low-confidence reading, which meant the primary
-                   action on a new account's first screen was dead until a
-                   checkbox nobody reads was ticked -- and the warning is
-                   stated in the preview above instead, where it is read. #}
-                <button class="action" id="confirmOutlinePolicy" type="button">Looks right</button>
-                <button class="action-ghost" id="toggleEditPolicy" type="button">Something's wrong</button>
-              </div>
-              <div id="editPolicyPanel" hidden>
-                <p class="meta">Click any highlighted weight or requirement above to edit it directly. This fixes a wrong number — for a wrong structure (missing scheme, wrong components entirely), upload a corrected outline above instead, which replaces this one.</p>
-                <button class="action" id="savePolicyCorrections" type="button">Save corrections</button>
-                <div id="policyCorrectionStatus" class="meta"></div>
-              </div>
-            </div>
-            {% endif %}
           </section>
           {% endif %}
           {% endif %}
@@ -939,7 +1000,10 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
              the one place a hypothetical can be typed without it being
              saved. #}
           <p class="grade-links">
-            <a href="/grade-calculator?course={{ course|urlencode }}#whatIf">What if&hellip;</a>
+            {# `what_if=1` is what keeps the calculator's course view: without
+               it that page now sends a course straight back here, because
+               there is one compact Grades layout and this is it. #}
+            <a href="/grade-calculator?course={{ course|urlencode }}&amp;what_if=1#whatIf">What if&hellip;</a>
           </p>
           {% endif %}
         </article>
@@ -1017,7 +1081,10 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
   // "Something's wrong" opens the audit -- the chips AND the edit panel
   // together, because the panel's own instruction is to click a highlighted
   // weight above, and with the chips still hidden it pointed at nothing.
-  if(toggleEditPolicy&&editPolicyPanel&&policyReview){toggleEditPolicy.onclick=()=>{const opening=editPolicyPanel.hidden;editPolicyPanel.hidden=!opening;if(policyDetail)policyDetail.hidden=!opening;policyReview.classList.toggle('edit-mode',opening);toggleEditPolicy.textContent=opening?'Cancel':"Something's wrong";if(opening)(policyDetail||editPolicyPanel).scrollIntoView({behavior:'smooth',block:'nearest'})}}
+  /* The chips this opens live inside "How Nexora read your outline", and the
+     card moved out of it -- so opening the editor has to open the section
+     holding the thing it is asking the student to edit. */
+  if(toggleEditPolicy&&editPolicyPanel&&policyReview){toggleEditPolicy.onclick=()=>{const opening=editPolicyPanel.hidden;editPolicyPanel.hidden=!opening;if(policyDetail)policyDetail.hidden=!opening;const det=document.getElementById('outlineDetail');if(det&&opening)det.open=true;policyReview.classList.toggle('edit-mode',opening);toggleEditPolicy.textContent=opening?'Cancel':"Something's wrong";if(opening)(policyDetail||editPolicyPanel).scrollIntoView({behavior:'smooth',block:'nearest'})}}
   // The preview's sentence, from `window.NexoraStanding` so the workspace and
   // the calculator cannot word it differently or compute it differently.
   (function(){const line=document.getElementById('policyPreviewLine');if(!line||!window.NexoraStanding)return;
@@ -1283,6 +1350,40 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
   /* Shown only where the server says the reading is too thin to report a
      grade from, and hidden again the moment it is not -- a re-read offer left
      on a healthy course reads as Nexora doubting a number it is printing. */
+  /* A mark the student typed where the gradebook holds the item and has
+     posted nothing. The server decides it (`_marks_waiting_on_the_lms`); the
+     row says so, because the row is where they can act on it. The button is
+     the existing resolve route with `choice: 'mine'`, which sets
+     `source='manual'` -- the student having been ASKED and having said the
+     mark is theirs, which is what stops the course sitting at INCOMPLETE for
+     ever when an instructor never posts to Brightspace. */
+  function paintProvisional(d){
+    const names=new Set((d.component_rows||[]).filter(r=>r.provisional)
+      .map(r=>String(r.name||'').toLowerCase()));
+    const lms=d.lms_label||'your LMS';
+    document.querySelectorAll('#gradeRows .gc-row').forEach(row=>{
+      const nameEl=row.querySelector('.edit-name');
+      const name=String((nameEl&&nameEl.value)||'').toLowerCase();
+      let note=row.querySelector('[data-provisional]');
+      if(!names.has(name)){if(note)note.remove();return}
+      if(note)return;
+      note=document.createElement('span');
+      note.className='gc-warn gc-provisional';note.setAttribute('data-provisional','');
+      note.textContent=`You entered this. ${lms} hasn't posted it yet. `;
+      const btn=document.createElement('button');
+      btn.type='button';btn.className='gc-provisional-ok';btn.textContent='It is final, use mine';
+      btn.onclick=async()=>{btn.disabled=true;
+        try{
+          const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/synced-grades/resolve`,
+            {method:'POST',headers:{'Content-Type':'application/json'},
+             body:JSON.stringify({component:(nameEl&&nameEl.value)||'',choice:'mine'})});
+          if(!r.ok){const b=await readJsonSafe(r);throw new Error(b.error||'Could not save that.')}
+          location.reload();
+        }catch(e){btn.disabled=false;note.textContent=e.message}};
+      note.appendChild(btn);
+      row.appendChild(note);
+    });
+  }
   function paintReread(d){
     const thin=!!schemeWarning(d);
     const box=document.getElementById('rereadOffer');
@@ -1356,10 +1457,36 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
       : `${lms} posted different marks for ${rows.length} components. `
         + 'Nexora is using yours.';
     const list=document.getElementById('markConflictsList');
+    /* The two figures, each with the share of the course it stands for, and
+       the server's own account of how the LMS one was arrived at -- "read
+       from Midterm_Total, the total" or "the average of 6 marks". Without
+       that sentence a student is being asked to choose between two numbers
+       with no way to tell which is the comparison they meant. */
+    const pct=v=>(v===null||v===undefined)?'':` (${Number(v).toFixed(2)}%)`;
     list.innerHTML=rows.map(c=>
       `<li><span class="cf-name">${esc(c.component||'This component')}</span>`
-      +`You entered <b>${esc(c.mine)}</b>. ${esc(lms)} posted <b>${esc(c.theirs)}</b>.`
-      +`${c.reason==='other_lms'?' That came from a different LMS.':''}</li>`).join('');
+      +`You entered <b>${esc(c.mine)}</b>${pct(c.mine_percent)}. `
+      +`${esc(lms)} has <b>${esc(c.theirs)}</b>${pct(c.theirs_percent)}.`
+      +`${c.theirs_note?` <span class="meta">${esc(c.theirs_note)}</span>`:''}`
+      +`${c.reason==='other_lms'?' That came from a different LMS.':''}`
+      +`<span class="cf-pick">`
+      +`<button type="button" class="action cf-use" data-component="${esc(c.component||'')}" data-choice="lms">Use ${esc(lms)}'s</button>`
+      +`<button type="button" class="action quiet cf-use" data-component="${esc(c.component||'')}" data-choice="mine">Keep mine</button>`
+      +`</span></li>`).join('');
+    /* Whichever they pick, the SERVER writes it: "use theirs" hands the row
+       over and `_apply_synced_grades` stores the aggregate -- the same
+       figure shown above, not the one row that raised the conflict. */
+    list.querySelectorAll('.cf-use').forEach(btn=>btn.onclick=async()=>{
+      list.querySelectorAll('.cf-use').forEach(b=>b.disabled=true);
+      try{
+        const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/synced-grades/resolve`,
+          {method:'POST',headers:{'Content-Type':'application/json'},
+           body:JSON.stringify({component:btn.dataset.component,choice:btn.dataset.choice})});
+        if(!r.ok){const d=await readJsonSafe(r);throw new Error(d.error||'Could not save that choice.')}
+        location.reload();
+      }catch(e){list.querySelectorAll('.cf-use').forEach(b=>b.disabled=false);
+        document.getElementById('markConflictsSummary').textContent=e.message}
+    });
     const more=document.getElementById('markConflictsToggle');
     more.onclick=()=>{const open=list.hidden;list.hidden=!open;
       more.setAttribute('aria-expanded',String(open));
@@ -1428,7 +1555,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
     el.innerHTML=`<div class="pass-rules-live">${(d.pass_rules||[]).map(ruleHtml).join('')}${(d.letter_rule_results||[]).map(x=>`<div class="rule-live ${x.passed===true?'ok':x.passed===false?'bad':''}"><strong>${x.scope==='prerequisite'?'Prerequisite eligibility':'Letter-grade rule'}: ${esc(x.message)}</strong><span>${x.needs_scale?'Set your grading scale in Settings':`${x.actual_letter||'—'} · requires ${x.required_letter}${x.required_numeric!==null?` (${x.required_numeric}%+)`:''}`}</span></div>`).join('')}</div>`}
 
   function unconfirmedNote(err){const outcome=document.getElementById('gradeOutcome');if(!outcome)return;if(!/confirm the detected grading policy/i.test((err&&err.message)||''))return;outcome.innerHTML='<div class="official-status">Your marks are saved. Confirm the grading policy above and Nexora will report your official standing.</div>'}
-  async function calculateGradeOutcomes(){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=schemeWarning(d)?'CHECK':d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(need)need.textContent=needSentence(d)}else{const status=schemeWarning(d)?'CHECK':d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML='';if(need)need.textContent=needSentence(d)}paintRules(d);paintReread(d);return d}
+  async function calculateGradeOutcomes(){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=schemeWarning(d)?'CHECK':d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(need)need.textContent=needSentence(d)}else{const status=schemeWarning(d)?'CHECK':d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML='';if(need)need.textContent=needSentence(d)}paintRules(d);paintReread(d);paintProvisional(d);return d}
   /* The chips and the Calculate button are gone: the target is a picker
      inside the sentence, and changing it recalculates. Nothing to press. */
   (function(){const t=document.getElementById('targetGrade');if(!t)return;
@@ -1440,9 +1567,11 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
   paintSyncNotices();
   /* Which document to read is the student's answer, so the offer leads to
      the intake, where every detected outline has its own button. */
-  (()=>{const b=document.getElementById('rereadBtn');if(!b)return;
+  /* Both offers lead to the intake rather than re-reading by themselves:
+     which document to read is the student's answer, not Nexora's. */
+  ['rereadBtn','ppRereadBtn'].forEach(id=>{const b=document.getElementById(id);if(!b)return;
     b.onclick=()=>{const box=document.getElementById('outlineSource');
-      if(box)box.scrollIntoView({behavior:'smooth',block:'start'})}})();
+      if(box)box.scrollIntoView({behavior:'smooth',block:'start'})}});
 
   async function readJsonSafe(r){try{return await r.json()}catch{return {error:`Nexora's server had a temporary problem (HTTP ${r.status}). Please try again in a moment.`}}}
   function setOutlineWorking(status,text){status.className='outline-status meta is-working';status.innerHTML=`<span class="spinner" aria-hidden="true"></span><span>${text}</span>`;}

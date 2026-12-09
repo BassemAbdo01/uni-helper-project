@@ -86,7 +86,11 @@ def test_there_is_still_a_way_to_use_it_without_a_course(student):
 
 
 def test_a_course_in_the_address_is_preselected(student):
-    body = student.get("/grade-calculator?course=SYSC2004").get_data(as_text=True)
+    """On the what-if path, which is the one that still renders a course
+    here -- a bare `?course=` now goes to the workspace's Grades tab, because
+    there is one compact layout for a single course and that is it."""
+    body = student.get(
+        "/grade-calculator?course=SYSC2004&what_if=1").get_data(as_text=True)
     assert 'value="SYSC2004" selected' in body
 
 

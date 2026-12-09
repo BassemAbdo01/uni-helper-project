@@ -247,13 +247,28 @@ def test_a_term_that_is_not_theirs_falls_back_rather_than_emptying(client, stude
     assert {c["code"] for c in overview(client, "?term=Summer+1999")} == {"SYSC2004"}
 
 
+def test_opening_a_course_goes_to_the_one_grades_layout(client, student):
+    """2026-12-09: a course on this page is a redirect, not a second
+    calculator.
+
+    Clicking a card used to render this page's own course view -- Step 1/2/3,
+    the upload box, "Fix this scheme" -- which is the workspace's Grades tab
+    written a second time, and longer. One screen, one implementation.
+    """
+    course(student, "SYSC2004", term=nexora._current_term_label())
+    res = client.get("/grade-calculator?course=SYSC2004")
+    assert res.status_code in (301, 302)
+    assert res.headers["Location"].endswith("/course/SYSC2004?tab=grades")
+
+
 def test_opening_an_older_course_does_not_flip_the_term_under_it(client, student):
     """The card the student just clicked would vanish from the grid they
-    clicked it in."""
+    clicked it in. Asked on the what-if path, which is the one that still
+    renders a course on this page."""
     course(student, "SYSC2004", term=nexora._current_term_label())
     course(student, "ECOR1031", term="Fall 2019")
 
-    codes = {c["code"] for c in overview(client, "?course=ECOR1031")}
+    codes = {c["code"] for c in overview(client, "?course=ECOR1031&what_if=1")}
     assert codes == {"ECOR1031"}
 
 
@@ -262,7 +277,8 @@ def test_an_explicit_term_still_wins_over_the_opened_course(client, student):
     course(student, "ECOR1031", term="Fall 2019")
 
     codes = {c["code"] for c in overview(
-        client, "?course=ECOR1031&term=" + nexora._current_term_label().replace(" ", "+"))}
+        client, "?course=ECOR1031&what_if=1&term="
+        + nexora._current_term_label().replace(" ", "+"))}
     assert codes == {"SYSC2004"}
 
 
@@ -280,3 +296,36 @@ def test_a_course_nexora_filed_as_non_academic_is_not_on_the_overview(client, st
            term=nexora._current_term_label(), hidden=True)
 
     assert {c["code"] for c in overview(client)} == {"SYSC2004"}
+
+
+def picker(client):
+    """The codes offered in the course dropdown, which is a different list
+    from the overview: the overview is one term, the picker is all of them."""
+    import re
+    body = client.get("/grade-calculator").get_data(as_text=True)
+    found = re.search(r"const COURSES = (\[.*?\]);\n", body, re.S)
+    assert found, "the page did not render a course list at all"
+    return {c["code"] for c in json.loads(found.group(1))}
+
+
+def test_a_training_shell_is_kept_out_of_the_picker_too(client, student):
+    """`is_hidden` is set only when a row is CREATED, so every account
+    imported before that rule shipped still carries its EHS and AODA shells.
+    Read fresh here, the same way `_weights_do_not_total` is."""
+    course(student, "SYSC2004", term=nexora._current_term_label())
+    course(student, "COURSE99882", name="AODA Accessibility Awareness",
+           term=nexora._current_term_label(), hidden=False)
+    course(student, "COURSE99883", name="Brightspace Orientation",
+           term=nexora._current_term_label(), hidden=False)
+
+    assert picker(client) == {"SYSC2004"}
+
+
+def test_a_shell_the_student_is_actually_using_is_never_hidden(client, student):
+    """The two failure modes are not symmetric: hiding a course with marks in
+    it loses a student their grades, and nothing here may do that."""
+    course(student, "COURSE99884", name="EHS Lab Safety Training",
+           term=nexora._current_term_label(), hidden=False)
+    policy(student, "COURSE99884")
+
+    assert "COURSE99884" in picker(client)

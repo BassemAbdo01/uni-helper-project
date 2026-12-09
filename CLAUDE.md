@@ -215,6 +215,17 @@ parsing in JavaScript.
   chose, `'brightspace'`/`'canvas'` the LMS owns it.
 - A typed mark **with a score** is a conflict: recorded, shown with both
   numbers, left alone. A typed row with no score is filled.
+- **A conflict compares the COMPONENT, never one row** (`_lms_component_view`)
+  — the same aggregation the sheet is written with, carrying
+  `_how_this_was_calculated`'s sentence, and "use theirs" stores that figure.
+  SYSC2310's midterm is `Midterm_Total` 87/90, not its 30/30 part.
+- **A typed mark the LMS has not posted is not a result**
+  (`_marks_waiting_on_the_lms`): the item exists and nothing is released, so
+  **neither engine path has an `official_grade`** — no PASS, no "every
+  assessment is marked". The figure is still shown, the ROW says who entered
+  it, and `source='manual'` is the student settling it, which is the only
+  thing standing between a course whose instructor never posts and a
+  permanent INCOMPLETE.
 - **A mark you typed over a synced one is YOURS** (`_LMS_OWNED_SOURCES`,
   `_same_mark`). A rename or weight edit is bookkeeping; clearing a mark claims
   it too; a row nobody synced is not relabelled `manual`.
@@ -313,6 +324,11 @@ argument** — a name that matches outright is never reinterpreted.
   assessment, `_stems_match` refuses it, and a model saying otherwise is
   overturning the rule, not adding evidence. Only `_outline_names_the_item`
   licenses it. Pre-Lab Quiz → Labs.
+- **A stale proposal is a one-tap wrong answer**
+  (`_suggestion_that_still_stands`) — `suggested_to` is re-checked against
+  today's buried-name rule on READ, because a rule applied where a model
+  ANSWERS never reaches the rows that answered before it. The GET writes
+  nothing; the next sync clears the column so the audit scripts agree.
 - **`nofit` is never permanent** — `_reopen_model_decided_mappings` clears
   `nofit`/`unplaced`/`unsure` when an analysis replaces the scheme the model
   was shown. Student answers are untouched.
@@ -441,6 +457,10 @@ argument** — a name that matches outright is never reinterpreted.
   named `=`. A digit or an operator can only ever qualify a name.
 - **`_OUTLINE_MAX_WEIGHTS` (80) bounds `_local_outline_analysis`**, which is
   superlinear in grading-label-like lines.
+- **Which model read an outline is never said to a student.** The log line,
+  `/admin/health` and the confidence cap (85, "a smaller model than usual read
+  it") carry it; **nothing goes into `ambiguities`**, which is the one list a
+  student reads line by line and is about THEIR outline, not Nexora's quota.
 - **Contacts: the model answers, the server checks the answer against the
   source** and fills what the model missed — a fabricated email address is the
   worst failure available here. **An address is a TOKEN and must be checked as
@@ -460,6 +480,13 @@ on the SERVER, because `content_type` is the EXTENSION's answer.
 - **An announcement is never a candidate** (`_OUTLINE_NEVER_KINDS`), keyed on
   the LMS's content type, not on words. An announcement that changes the scheme
   is what `/outline/amend` is for.
+- **The outline's BODY is fetched on sync, and the server says which
+  document** — D2L's content API hands over a description and never the PDF,
+  so the row arrived empty and the page asked the student to upload a file it
+  could see the link to. `_outline_bodies_to_fetch` (finder `confident`, body
+  under `_OUTLINE_BODY_MIN`, `_lms_link` allows it, one document per course)
+  rides back on `/api/sync/content` as `fetch_bodies`; the extension calls
+  `fetchAndProcessLecture` and **decides nothing**.
 - **A model is a third thing that can vouch** (`_model_confirms_the_outline`),
   asked only when the finder was not confident, choosing from the server's
   numbered list. **A LONE candidate is still asked about**; a clear winner is
@@ -556,7 +583,17 @@ see the result.
 - `policyKicker` is set by both paths; the accuracy notice lives INSIDE
   `policyDetail`; `unconfirmedNote` is one sentence and names no button;
   confirming RELOADS.
-- **Ambiguities stay OUTSIDE the collapsed detail.**
+- **Ambiguities stay OUTSIDE the collapsed detail**, and so does the CARD: it
+  sits above the marks, not inside `#outlineDetail`. An unconfirmed course
+  reports no grade at all, so confirming is that course's only useful action
+  and it cannot be one click inside a toggle labelled as an audit.
+  "Something's wrong" opens the detail, because the chips it edits are there.
+- **`_ambiguity_lines` is the one definition of "what the outline did not
+  settle"** — the first `_AMBIGUITY_CARD_MAX` (4) in the card, with a count of
+  the rest, the full list in the detail afterwards. One shape for a dict or a
+  string. The moment a student decides is the moment that list is for.
+- **An unreadable name offers the re-read in the card** rather than letting
+  `/outline/confirm` answer a tap with a 409.
 
 ## Dates, times and zones
 
@@ -880,10 +917,20 @@ see the result.
 - It opens on the current term; opening an older course does not flip the term
   under it (an explicit `?term=` wins); a term that is not theirs falls back
   rather than emptying; `is_hidden` is excluded.
-- **The grade calculator is the one place for grades.** An outline with a course
-  selected takes two calls (`/outline/upload`, then `/outline/analyze` with the
-  returned `source_uid`) then a re-read; without a course it is a demonstration
-  and the generic analyzer is right. The policy is confirmable here.
+- **ONE compact Grades layout for a course, and it is the workspace tab.**
+  `/grade-calculator?course=X` **redirects** to `/course/X?tab=grades` — the
+  overview is this page's job, a single course is not, and the calculator's
+  own course view was the same screen written a second time and longer.
+  `what_if=1` is the one exception, because a hypothetical saves nothing and
+  the workspace's rows save as you type; the workspace links in with it set.
+  The cards and the picker both go to the workspace.
+- **The picker hides a training shell read FRESH** (`_looks_non_academic`),
+  never one carrying a policy or a mark — `is_hidden` is set only at CREATION,
+  so every account imported before that rule still lists its EHS and AODA
+  shells.
+- **An outline with no course selected is a demonstration** and the generic
+  analyzer is right; the hypothetical workbench (`pctOf`, `#whatIf`) is what
+  the calculator keeps.
 - **The page shows only what is actionable** (`applyStage()`), and **an analysis
   message renders beside the buttons that caused it** (`intakeStatus` →
   `#analysisMeta`).

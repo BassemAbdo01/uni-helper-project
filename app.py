@@ -1067,6 +1067,40 @@ def _policy_preview(user_id, course):
     return _standing_projection(result)
 
 
+_AMBIGUITY_CARD_MAX = 4
+
+
+def _ambiguity_lines(analysis):
+    """"What the outline did not settle", as lines, once.
+
+    They were rendered only inside the collapsed "How Nexora read your
+    outline" section -- which is after confirming, and a student who has
+    already tapped the button has no reason to open it. The one moment these
+    matter is the moment they are deciding, so the confirm card prints them;
+    afterwards the collapsed section is where they live.
+
+    A dict or a string either way (the model answers in both shapes, see
+    `_clean_ambiguity_item`), flattened HERE rather than in two templates,
+    because two screens formatting one list differently is how the same fact
+    comes to read as two.
+    """
+    out = []
+    for item in (analysis or {}).get("ambiguities") or []:
+        if isinstance(item, dict):
+            text = (item.get("description") or item.get("message")
+                    or " — ".join(str(x) for x in item.values() if x))
+            topic = str(item.get("topic") or "").strip()
+            text = str(text or "").strip()
+            if topic and text and not text.lower().startswith(topic.lower()):
+                text = "%s: %s" % (topic, text)
+        else:
+            text = str(item or "").strip()
+        text = re.sub(r"\s+", " ", text)
+        if text:
+            out.append(text)
+    return out
+
+
 def _grades_overview(user_id, courses):
     """One line per course for the Grades overview: where each one stands.
 
@@ -4710,6 +4744,38 @@ def _outline_candidates(user_id, course, rows=None):
             out.append({"row": row, "score": score, "confident": confident, "why": why})
     out.sort(key=lambda c: (-c["score"], str(getattr(c["row"], "title", "") or "")))
     return out
+
+
+def _outline_bodies_to_fetch(user_id, course, rows=None):
+    """The outline file this course needs READ, for the extension to fetch.
+
+    Brightspace files the outline as a PDF, and its content API hands over a
+    title and a description -- never the document. So the row arrived with an
+    empty `content_text` and the workspace said "Needs fetching or upload"
+    beside a document the university had already filed as the outline: the
+    student is asked to upload a file Nexora can see the link to.
+
+    The fetch itself can only happen in the browser, signed in, which is why
+    there is an extension at all. What must NOT move there is the decision:
+    `content_type` is the extension's answer and the ranking is the server's
+    (`_outline_candidates`), so the server names the document and the
+    extension carries it -- the same split as every other line that
+    interprets an LMS payload.
+
+    Narrow on purpose: the finder has to be CONFIDENT (an unasked fetch of
+    the wrong document spends a student's bandwidth on a reading list), the
+    body has to be too thin to read, and `_lms_link` has to allow the URL.
+    One document per course, so a sync cannot turn into a crawl, and a
+    successful fetch ends it -- the row has text from then on.
+    """
+    row, confident = _best_outline_row(user_id, course, rows=rows)
+    if row is None or not confident:
+        return []
+    if len(str(getattr(row, "content_text", "") or "").strip()) >= _OUTLINE_BODY_MIN:
+        return []
+    if not _lms_link(str(getattr(row, "source_url", "") or "")):
+        return []
+    return [_outline_request(row)]
 
 
 def _best_outline_row(user_id, course, rows=None):
@@ -11403,6 +11469,9 @@ def course_workspace(course_code):
     # the integrity policy. Doing it on the server fixes the rows already in
     # the database; the extension fix only helps what is scraped after it.
     _sections = _section_course_material(lectures, resources)
+    # Read fresh, never stored: the policies carrying an unreadable name
+    # predate the check, and one of them is CONFIRMED.
+    _unreadable = _unreadable_component_names(outline_analysis)
     return render_template(
         "course_workspace.html",
         user=current_user,
@@ -11453,6 +11522,16 @@ def course_workspace(course_code):
         # a form. None where there is nothing to confirm, which is also what
         # hides the card.
         policy_preview=_policy_preview(current_user.id, course),
+        # One definition, read by the confirm card and by the collapsed
+        # detail below it. See `_ambiguity_lines`.
+        policy_ambiguities=_ambiguity_lines(outline_analysis),
+        ambiguity_card_max=_AMBIGUITY_CARD_MAX,
+        # What `/outline/confirm` will refuse (409, `needs_reread`). Asked
+        # here so the card can offer the re-read instead of letting a student
+        # tap Looks right and be told no.
+        unreadable_components=_unreadable,
+        unreadable_names_sentence=(_unreadable_names_sentence(_unreadable)
+                                   if _unreadable else ""),
         updates=updates,
         next_assignment=next_assignment,
         grading_scale_configured=grading_scale_profile.get("configured", False),
@@ -12452,6 +12531,37 @@ def _synced_item_groups(user_id,course):
     return groups
 
 
+def _marks_waiting_on_the_lms(user_id,course,rows,groups=None):
+    """Components the student answered before the LMS did.
+
+    SYSC2310 reported "PASS - every assessment is marked" off a final exam
+    mark its owner had typed in to see what he needed. Every component had a
+    score, so nothing was outstanding, so the course was finished. The marks
+    were real arithmetic over an invented number.
+
+    A typed mark is not wrong -- planning with one is most of what the
+    calculator is for -- it is just not an ASSESSMENT having happened. The
+    gradebook is what knows that, and it knows it precisely: the item exists
+    and `_grade_is_released` says nothing has been posted against it.
+
+    Three conditions, and the third is the escape hatch. `source == ''` is
+    typed or unrecorded; `'manual'` is the student having been ASKED and
+    having said the mark is theirs, which settles it for good -- without that
+    distinction a course whose instructor never posts to Brightspace would sit
+    at INCOMPLETE for ever with nothing the student could do about it.
+    """
+    groups=_synced_item_groups(user_id,course) if groups is None else groups
+    waiting=[]
+    for row in rows:
+        if row.score is None or float(row.weight or 0)<=0: continue
+        if str(row.source or "") != "": continue
+        group=groups.get(_grade_key(row.name)) or []
+        if not group: continue
+        if any(_grade_is_released(r) for r in group): continue
+        waiting.append(str(row.name or ""))
+    return waiting
+
+
 def _component_records(user_id,course,row_map):
     """{component key: aggregation record} for every component on the sheet.
 
@@ -12561,6 +12671,11 @@ def _uncovered_gradebook_items(user_id,course):
     # Every row, including the mapped ones skipped below: an item's share of
     # the gradebook is a share of the WHOLE gradebook.
     points_total=_gradebook_points_total(all_rows)
+    # Read once, and only where there is a proposal to re-check. See
+    # `_suggestion_that_still_stands`: a rule is applied where a model
+    # ANSWERS, and these rows answered before the rule existed.
+    source_text=_outline_source_text_if(user_id,course,
+        any(r.suggested_to for r in all_rows))
     for row in all_rows:
         if row.map_source in _STUDENT_DECIDED_MAP: continue
         if row.mapped_to: continue
@@ -12571,7 +12686,7 @@ def _uncovered_gradebook_items(user_id,course):
         out.append({"name":row.name,"item_uid":row.item_uid,"percent":percent,
                     "points":row.points,"max_points":row.max_points,
                     "displayed":row.displayed,"category_name":row.category_name,
-                    "suggested":row.suggested_to or "",
+                    "suggested":_suggestion_that_still_stands(row,source_text),
                     "course_weight":row.course_weight,
                     # Too big, or too plainly an exam, for "nothing fits" to
                     # be the end of it. See `_item_must_be_placed`.
@@ -13287,7 +13402,24 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     # scheme that does not add up makes the number below it wrong, and until
     # this existed it was said only in a chip on the outline section.
     weights_suspect=_weights_do_not_total(analysis)
+    # A mark the student typed where the gradebook has the item and has
+    # posted nothing. It still counts towards the running average -- planning
+    # with it is what it is for -- but a course cannot be FINISHED on one.
+    # A what-if is provisional by construction, so this is asked of the real
+    # rows either way; `_hypothetical_rows` never touches the database.
+    waiting=_marks_waiting_on_the_lms(user_id,course,rows)
+    # Carried on the ROW, because that is where a student can act on it: the
+    # figure is theirs, the gradebook has not answered, and the line beside it
+    # says so instead of letting the total speak for it.
+    _waiting_keys={_grade_key(x) for x in waiting}
+    for _row in breakdown:
+        _row['provisional']=_grade_key(_row.get('name') or '') in _waiting_keys
     extra={'component_rows':breakdown,'uncovered_items':uncovered,
+           'provisional_components':waiting,
+           # Named off the rows, never hardcoded: "Brightspace" to a Canvas
+           # student is the small wrongness that costs a sentence its
+           # credibility. Only asked where a sentence needs it.
+           'lms_label':(_student_lms_label(user_id,course) if waiting else ''),
            'weights_suspect':weights_suspect,
            # A reading that missed most of the outline must not be reported as
            # a grade at all, which is a stronger answer than the sentence
@@ -13321,7 +13453,12 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
                 target_row.setdefault('missing',[]).append(policy.get('message') or f"Requires {source_row.get('option_name')} to meet the eligibility threshold.")
         complete=[x for x in evaluated if x['complete'] and x['eligible']]
         best=max(complete,key=lambda x:x['grade']) if complete else None
-        official_grade=best['grade'] if best else None
+        # The same refusal as the single-scheme path: an option finished on a
+        # mark the student typed ahead of the gradebook is not finished. Here
+        # it is simpler to apply to the whole course than per option, because
+        # a provisional component sits in whichever options name it and the
+        # answer -- there is no official grade yet -- is the same either way.
+        official_grade=best['grade'] if (best and not waiting) else None
         # Where the course can still finish, over the options open to the
         # student, because the official grade is the best of them.
         open_options=[x for x in evaluated if x.get('eligible')] or evaluated
@@ -13406,7 +13543,13 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     remaining=max(0.0,scheme_total-base_completed); normalized_target=target/100*scheme_total
     needed_average=None if remaining<=0 else (normalized_target-earned)/remaining*100
     current_on_completed=earned/base_completed*100 if base_completed else 0
-    official_grade=earned/scheme_total*100 if remaining<=0 and scheme_total else None
+    # Nothing outstanding AND nothing provisional. A component whose only mark
+    # is one the student typed ahead of the gradebook leaves the course
+    # unfinished however complete the arithmetic looks -- see
+    # `_marks_waiting_on_the_lms`. The figure above it is still shown, as a
+    # standing; what this withholds is the word FINAL and the verdict PASS.
+    official_grade=(earned/scheme_total*100
+                    if remaining<=0 and scheme_total and not waiting else None)
     course_bounds=((earned/scheme_total*100,(earned+remaining)/scheme_total*100)
                    if scheme_total else None)
     pass_ok,rule_results=_evaluate_pass_rules(analysis,row_map,official_grade,
@@ -14234,10 +14377,14 @@ def _high_accuracy_outline_analysis(course, outline_text, scale_profile, schema)
             "CONFIG: outline analysed with %s because no Pro-tier Gemini model was available "
             "for this key. Accuracy on complex grading schemes is lower than usual; set "
             "GEMINI_REASONING_MODEL to a Pro model to restore it.", models_used[0])
-        ambiguities.append(
-            "This outline was read by a smaller model than usual, so the weights and rules "
-            "below are worth checking more carefully than normal before you confirm them."
-        )
+        # And NOT into the student's ambiguities. "What the outline did not
+        # settle" is a list of facts about their own outline that they can
+        # act on; which model answered is a fact about Nexora's quota. It
+        # asks a student to be more careful without saying what to be careful
+        # about, which is the generic accuracy disclaimer the Grades tab
+        # already dropped -- and it sat in the one list they are meant to
+        # read line by line. The operator half is the log line above, the
+        # /admin/health entry, and the confidence cap below, which survive.
     for v in (facts.get("missing_or_ambiguous_information") or []):
         cleaned = _clean_ambiguity_item(v)
         if cleaned:
@@ -17070,7 +17217,15 @@ def sync_course_content():
         return jsonify({"error": "items must be a list."}), 400
 
     try:
-        return jsonify({"ok": True, **_import_content(user, payload)})
+        result = _import_content(user, payload)
+        # What still has to be read, decided HERE and fetched by the
+        # extension, which is signed in. See `_outline_bodies_to_fetch`.
+        course = _normalize_course_code(payload.get("course") or "")
+        if course and course != "OTHER":
+            fetch = _outline_bodies_to_fetch(user.id, course)
+            if fetch:
+                result["fetch_bodies"] = fetch
+        return jsonify({"ok": True, **result})
     except Exception as exc:                                   # noqa: BLE001
         # S6: the failure has to be recorded OUTSIDE the transaction that
         # failed. `_import_content` commits once at the end, so an exception on
@@ -18579,6 +18734,9 @@ def _import_grades(user, course, origin, rows):
     tool_index = _tool_item_index(user.id, course)
     existing = {str(r.item_uid): r
                 for r in SyncedGrade.query.filter_by(user_id=user.id, course_full=course).all()}
+    # Once, outside the loop, and only where a stale proposal could exist.
+    outline_text = _outline_source_text_if(
+        user.id, course, any(r.suggested_to for r in existing.values()))
 
     for row in rows[:_SYNCED_GRADE_MAX]:
         counts["items"] += 1
@@ -18616,10 +18774,21 @@ def _import_grades(user, course, origin, rows):
             stored.suggested_to = ""
             stored.map_source = how
             stored.task_uid = (task_uid or stored.task_uid or "")[:255]
-        elif row.get("tool_item_id") and not stored.task_uid:
-            found = tool_index.get(str(row["tool_item_id"]))
-            if found:
-                stored.task_uid = found[0][:255]
+        else:
+            # A surviving row keeps its mapping, but not a PROPOSAL today's
+            # rules refuse: `suggested_to` is a one-tap Yes, and SYSC2310 is
+            # still offering "Pre-Lab Quiz 1 -> Labs" because the row was
+            # written before `_component_is_buried_in_item` existed. The
+            # screens stopped showing it the moment that rule shipped
+            # (`_suggestion_that_still_stands`); this is what finally takes
+            # it off the row, so the audit scripts stop reporting it too.
+            if stored.suggested_to and not _suggestion_that_still_stands(
+                    stored, outline_text):
+                stored.suggested_to = ""
+            if row.get("tool_item_id") and not stored.task_uid:
+                found = tool_index.get(str(row["tool_item_id"]))
+                if found:
+                    stored.task_uid = found[0][:255]
         if fresh:
             counts["added"] += 1
         elif before != (stored.points, stored.max_points, stored.displayed, stored.name,
@@ -19219,6 +19388,81 @@ def _grade_weight_disagreements(rows, catalogue):
     return out, {"compared": True, "lms_total": total}
 
 
+def _outline_source_text_if(user_id, course, needed):
+    """The outline's own words, read once, and only where something asks.
+
+    `_outline_names_the_item` is the only licence to override the buried-name
+    rule, so re-checking a stored proposal needs the source -- but a course
+    with no proposal left to check should cost no query at all, which is
+    `unasked`'s reasoning one table over.
+    """
+    if not needed:
+        return ""
+    row = _outline_row_for(user_id, course)
+    return (row.content_text or "") if row is not None else ""
+
+
+def _suggestion_that_still_stands(row, source_text):
+    """A model's proposal, or "" where today's rules refuse it.
+
+    `suggested_to` is a one-tap Yes, so a stale proposal is a one-tap wrong
+    answer. SYSC2310 is still offering "Pre-Lab Quiz 1 -> Labs" with a Yes
+    button beside it: the row was written before `_component_is_buried_in_item`
+    existed, and the rule is applied where a model ANSWERS, which that row is
+    long past.
+
+    Read fresh, for `_weights_do_not_total`'s reason -- a rule that only
+    reaches rows written after it is a rule half the accounts never get. The
+    stored value is left alone here (a GET writes nothing); the next sync
+    recomputes it, and until then the student is simply not offered it.
+    """
+    suggested = str(row.suggested_to or "").strip()
+    if not suggested:
+        return ""
+    if (_component_is_buried_in_item(row.name, suggested)
+            and not _outline_names_the_item(source_text, row.name,
+                                            row.category_name)):
+        return ""
+    return suggested
+
+
+def _lms_component_view(groups, component):
+    """What the LMS says a COMPONENT is worth, aggregated, or None.
+
+    The conflict box compared a typed mark against one gradebook ROW -- the
+    first one that happened to be flagged. On SYSC2310 that read "Midterm:
+    yours 24/25, Brightspace 30/30", where 30/30 is `Mid_Last_Question`, one
+    part of a midterm whose total is `Midterm_Total` 87/90; and "Assignments:
+    yours 10/10, Brightspace 20/20" against Assignment 0 alone, out of six.
+    Both numbers were real and neither was the comparison the student was
+    being asked to make. A student choosing between two figures has to be
+    shown the two figures.
+
+    So it is the same arithmetic the sheet is written with --
+    `_aggregate_component` over the same group, total-over-parts, averaged
+    instances, drops applied -- which is also exactly what
+    `_apply_synced_grades` will store if they choose it. Two readings of one
+    gradebook is the bug this file is mostly a record of.
+    """
+    group = groups.get(_grade_key(component)) or []
+    if not group:
+        return None
+    record = _aggregate_component(
+        [_item_record(r) for r in group],
+        drop=max((int(r.drop_lowest or 0) for r in group), default=0))
+    if record["pending"] or record["points"] is None:
+        return None
+    counted = set(record.get("counted_uids") or [])
+    return {
+        "label": "%s/%s" % (_trim_number(record["points"]),
+                            _trim_number(record["max_points"])),
+        "percent": None if record["percent"] is None else round(record["percent"], 2),
+        # The account of itself, in the words every other screen uses.
+        "note": _how_this_was_calculated(record),
+        "from": [str(r.name or "") for r in group if str(r.item_uid) in counted],
+    }
+
+
 def _synced_grade_panel(user_id, course):
     """Everything the page needs to show what arrived and what is unsettled."""
     rows = (SyncedGrade.query.filter_by(user_id=user_id, course_full=course)
@@ -19226,6 +19470,8 @@ def _synced_grade_panel(user_id, course):
     catalogue, _analysis = _component_catalogue(user_id, course)
     disagreements, weight_meta = _grade_weight_disagreements(rows, catalogue)
     points_total = _gradebook_points_total(rows)
+    source_text = _outline_source_text_if(user_id, course,
+                                          any(r.suggested_to for r in rows))
     zone = _user_zone(db.session.get(User, user_id))
     items = []
     for row in rows:
@@ -19259,7 +19505,7 @@ def _synced_grade_panel(user_id, course):
             # the page knows whether there is a question left to put at all,
             # so a course whose one stray item is a safety quiz stops costing
             # a Gemini call on every visit.
-            "suggested": row.suggested_to or "",
+            "suggested": _suggestion_that_still_stands(row, source_text),
             "unasked": (row.map_source or "none") not in _MODEL_DECIDED_MAP,
             # An item a model declined that is too heavy, or too plainly an
             # exam, to leave at that. The question moves to the student
@@ -19274,6 +19520,7 @@ def _synced_grade_panel(user_id, course):
             "link": content_href(_task_link_for_uid(user_id, row.task_uid), ""),
         })
     conflicts = []
+    groups = _synced_item_groups(user_id, course)
     for row in rows:
         if row.conflict not in ("typed", "other_lms"):
             continue
@@ -19282,11 +19529,20 @@ def _synced_grade_panel(user_id, course):
         key = row.mapped_to
         if any(c["component"] == key for c in conflicts):
             continue
+        theirs = _lms_component_view(groups, key)
         conflicts.append({
             "component": key,
             "mine": ("%s/%s" % (_trim_number(entry.score), _trim_number(entry.max_score))
                      if entry is not None and entry.score is not None else ""),
-            "theirs": "%s/%s" % (_trim_number(row.points), _trim_number(row.max_points)),
+            "mine_percent": (round(float(entry.score) / float(entry.max_score) * 100, 2)
+                             if entry is not None and entry.score is not None
+                             and (_lms_float(entry.max_score) or 0) > 0 else None),
+            # The COMPONENT's figure, not the first row that happened to
+            # conflict. See `_lms_component_view`.
+            "theirs": theirs["label"] if theirs else "",
+            "theirs_percent": theirs["percent"] if theirs else None,
+            "theirs_note": theirs["note"] if theirs else "",
+            "theirs_from": theirs["from"] if theirs else [],
             "reason": row.conflict,
         })
     return {
@@ -20221,6 +20477,17 @@ def grade_calculator():
         if not code or code == "OTHER":
             continue
         profile = profiles.get(code)
+        # EHS, AODA, orientation and training shells, filed out of the picker
+        # the same way the dashboard files them out of the card grid -- read
+        # FRESH rather than off `is_hidden`, because that flag is only ever
+        # set when a row is CREATED and every account imported before the
+        # rule shipped still carries them. A course with an outline on file
+        # or a mark in it is one the student is plainly using, so nothing
+        # that could hide their own work is trusted here.
+        row = synced.get(code)
+        if (profile is None and code not in graded
+                and _looks_non_academic(code, getattr(row, "course_name", ""))):
+            continue
         confirmed = None
         if profile:
             try:
@@ -20253,6 +20520,24 @@ def grade_calculator():
     requested = _normalize_course_code(request.args.get("course", "") or "")
     if requested and not any(c["code"] == requested for c in courses):
         requested = ""
+    # ONE compact Grades layout, and it lives on the course workspace.
+    #
+    # Clicking a course here opened this page's own calculator -- Step 1/2/3,
+    # the upload box, four big cards, "Fix this scheme", "Ask about this
+    # outline" -- which is a second implementation of the screen the
+    # workspace's Grades tab already is, and the longer of the two. A second
+    # implementation of a grade screen is this file's oldest bug: two screens
+    # disagreeing about a number. So the overview stays here (it is the
+    # answer to "where does my term stand") and drilling into one course goes
+    # to the one place that renders a course's grades.
+    #
+    # `what_if` is the exception rather than a loophole: a hypothetical may
+    # never be saved, and the workspace's mark rows save as you type, so the
+    # what-if workbench stays on this page and the workspace links in with
+    # the flag set.
+    if requested and not request.args.get("what_if"):
+        return redirect(url_for("course_workspace", course_code=requested,
+                                tab="grades"))
 
     # The OVERVIEW. This page was a course picker with nothing above it, so a
     # student wanting to know where their term stood had to choose a course,

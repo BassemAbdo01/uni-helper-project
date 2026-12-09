@@ -103,7 +103,14 @@ def test_the_student_is_not_asked_to_set_an_environment_variable(client, monkeyp
     import app as nexora
     assert "GEMINI_REASONING_MODEL" not in io_read("templates/course_workspace.html")
 
-    # and the notice the student does get has to be something they can act on
+    # 2026-12-09: the student is told NOTHING about which model ran, which is
+    # the stronger version of the same invariant and is what this now pins.
+    # The sentence that used to be here -- "read by a smaller model than
+    # usual, so the weights below are worth checking more carefully" -- was
+    # still reaching production inside `ambiguities`, the one list a student
+    # is meant to read line by line, and it asks them to be careful without
+    # saying what about. The same reasoning took the accuracy notice and the
+    # verification chip off the Grades tab; see test_analysis_provenance.
     #
     # Anchored on the NAME of the condition, not on how the line is written.
     # It was pinned to the literal `if models_used and not any("pro"` and
@@ -113,12 +120,19 @@ def test_the_student_is_not_asked_to_set_an_environment_variable(client, monkeyp
     # test nobody trusts the next time it goes red.
     source = io_read("app.py")
     start = source.index("small_model_used = ")
-    window = source[start:start + 1400]
+    # Bounded by where this branch ENDS -- the loop that folds the auditor's
+    # own findings in -- rather than by a character count, which ran past it
+    # and read the next append as this one's.
+    window = source[start:source.index("missing_or_ambiguous_information", start)]
     assert "GEMINI_REASONING_MODEL" in window, "the operator detail should still be logged"
     assert "app.logger.warning" in window, "it belongs in the log"
-    student_line = window[window.index("ambiguities.append"):]
-    assert "GEMINI_REASONING_MODEL" not in student_line
-    assert "worth checking more carefully" in student_line
+    assert "ambiguities.append" not in window, (
+        "a model-provenance sentence is being put back into the student's "
+        "'what the outline did not settle' list")
+    # The confidence cap is the part that survives, because it is about the
+    # reading rather than about the machinery: a caveat can only lower the
+    # badge, never raise it.
+    assert "a smaller model than usual read it" in source
 
 
 def io_read(path):

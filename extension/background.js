@@ -861,6 +861,23 @@ async function runSyncAllCourses(trigger = 'manual') {
           scan_meta: { method: scan.method, complete: trustworthy, diagnostics: scan.diagnostics || {}, trigger }
         }
       });
+      // The outline Brightspace files as a PDF, fetched while we are here and
+      // signed in. The SERVER decides which document that is and whether it
+      // still needs reading -- `content_type` is this extension's answer and
+      // the ranking is Nexora's, so this carries a document it was named
+      // rather than choosing one. Never allowed to fail the course, for the
+      // grade book's reason below: a student whose outline could not be
+      // downloaded still needs their deadlines.
+      for (const request of (imported.fetch_bodies || []).slice(0, 2)) {
+        try {
+          await fetchAndProcessLecture(request);
+          summary.outlinesRead = (summary.outlinesRead || 0) + 1;
+        } catch (error) {
+          if (error.code === 'AUTH_EXPIRED') throw error;
+          scan.diagnostics = scan.diagnostics || {};
+          scan.diagnostics.errors = { ...(scan.diagnostics.errors || {}), outlineFetch: error.message };
+        }
+      }
       // Posted separately and never allowed to fail the course. A grade book
       // a student cannot read is a missing feature; a content sync that stops
       // because of one loses their deadlines.

@@ -678,7 +678,10 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
   function overviewCard(item) {
     const card = document.createElement('a');
     card.className = 'ovcard';
-    card.href = `?course=${encodeURIComponent(item.code)}`;
+    /* Straight to the course's Grades tab, which is the one compact layout
+       for a single course. This used to be `?course=`, which opened this
+       page's own longer calculator -- the same screen written twice. */
+    card.href = `/course/${encodeURIComponent(item.code)}?tab=grades`;
     const head = document.createElement('div');
     head.className = 'ovhead';
     const code = document.createElement('strong');
@@ -2005,7 +2008,15 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     parseText();
   });
 
-  $('coursePick').onchange = e => loadCourse(e.target.value);
+  /* Picking a course goes where the cards go: the course's own Grades tab,
+     the one place a single course's grades are rendered. Choosing "Any
+     outline" stays here, because that is the demonstration this page is
+     right for -- an outline with no course saves nothing. */
+  $('coursePick').onchange = e => {
+    const code = e.target.value;
+    if (code) { location.href = `/course/${encodeURIComponent(code)}?tab=grades`; return }
+    loadCourse('');
+  };
 
   // ?course=BIOL1103 makes the page linkable, which is what lets the course
   // workspace hand over to it.
