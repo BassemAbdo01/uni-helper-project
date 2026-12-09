@@ -72,13 +72,24 @@ def policy(user_id, course="SYSC2310", scheme=SCHEME, outline=None):
 
 
 def item(user_id, name, course="SYSC2310", *, uid=None, mapped="", source="none",
-         points=8.0, out_of=10.0):
+         points=8.0, out_of=10.0, course_weight=0.5):
+    """One synced grade item.
+
+    `course_weight` is stated, and small by default, because how BIG an item
+    is decides whether "nothing fits" may be the last word about it
+    (`_item_must_be_placed`). A fixture that leaves it out is answered by
+    whatever can be inferred instead -- including the item's share of the
+    gradebook's own points, and a one-row gradebook makes that row 100% of
+    the course. These cases are about which TIER places an item, so they say
+    "small and unremarkable" and the ones that are about size say so.
+    """
     uid = uid or ("g:" + name)
     with nexora.app.app_context():
         nexora.db.session.add(nexora.SyncedGrade(
             id=uuid4().hex, user_id=user_id, course_full=course, origin="brightspace",
             item_uid=uid, name=name, grade_type="Numeric", points=points,
             max_points=out_of, displayed="%g / %g" % (points, out_of),
+            course_weight=course_weight,
             mapped_to=mapped, map_source=source))
         nexora.db.session.commit()
     return uid

@@ -139,6 +139,17 @@ Six screens read it; none may carry a second copy.
   goes stale on an edit and cannot reach a policy already saved. The SERVER owns
   the sentence; the review chip, both grade panels, the confirm card, the Grades
   card, the dashboard card and the public reader all print it.
+- **A reading too thin to report has no figure at all** —
+  `_scheme_looks_incomplete(analysis, weights, uncovered)`, fresh and never
+  stored, three structural reasons: coverage below `_SCHEME_COVERAGE_FLOOR`
+  (80, deliberately far from the weights tolerance — that one is answered
+  BESIDE the figure), a must-place mark a model DECLINED (`unasked` False), or
+  an unreadable name. `scheme_incomplete` rides `_STANDING_FIELDS`;
+  `headlineHtml` prints `—`, `standingLine`/`previewLine` print the server's
+  sentence before PASS/FAIL, the panel's status word becomes CHECK, the
+  weights sentence goes quiet (one fact, one warning), and the dashboard card
+  prints CHECK and **no number**. ELEC2607A: labs only, 20% of the course,
+  reported as a grade.
 - **`_pick_final_name`/`_final_name_score` is the one definition of which
   component "the final exam" means** — `\bfinal\b` matches "Final Lab Exam".
   `_evaluate_option` returns `final_source` so callers filter on the component
@@ -288,6 +299,15 @@ argument** — a name that matches outright is never reinterpreted.
   a model looked, nothing fitted, and the STUDENT is asked. Carried to every
   screen as `must_place`; the Grades tab's `#markUnplaced` is where it is
   shown, because `#syncedBeforeOutline` is gone once there is an outline.
+- **An unknown course weight is not a light one.** ECOR1034B's "Class
+  Activity" rows carry `Weight: 10` and `course_weight` **None** — the 10 is
+  category-relative and the category states no weight, so
+  `_derive_course_weights` rightly invents nothing; reading the absence as
+  small is the same guess in the other direction. A stated `lms_weight` with
+  no derivable course weight ⇒ ask the student. `_gradebook_points_total`
+  gives a points gradebook a computed share (≥ the same threshold); **it never
+  reaches a grade**, and a fixture that states no size gets whatever it
+  implies.
 - **A component's name BURIED inside an item's is not that item's component**
   (`_component_is_buried_in_item`) — a word in front *and* behind changes the
   assessment, `_stems_match` refuses it, and a model saying otherwise is
@@ -324,6 +344,13 @@ argument** — a name that matches outright is never reinterpreted.
 - `scripts/find_unreadable_components.py` counts saved analyses carrying a name
   `_component_name_is_readable` refuses, options included, with how many marks
   are filed under it. Read-only, **no `--apply`** — the repair is a re-read.
+- `scripts/reread_outline.py --user --course [--plan|--apply]` is that re-read,
+  and **it refuses while a typed `GradeEntry` with a SCORE would be deleted**,
+  naming each — an analysis's last act deletes them all, which is right for
+  one a student pressed and never for one run from a shell. An empty row is
+  not a mark. `--force` is the operator saying they are expendable; `--apply`
+  analyses synchronously, `guessed=False` (an operator naming the document is
+  a decision, and `auto` would refuse a policy already on file).
 - `scripts/audit_model_mappings.py` lists every model-applied mapping and
   **reports, never decides**, two shapes: a possible double count (≥3 rows,
   maxima sum, `_split_total_from_parts` declined) and "not obviously graded" —
@@ -401,6 +428,17 @@ argument** — a name that matches outright is never reinterpreted.
   so dropping it loses marks and renaming it is a guess. Sets
   `unreadable_components`, quotes the fragment in an ambiguity, caps
   confidence at medium. `out of 12)` on PHYS1004.
+- A **glued** code is a name (`A1`, `Q3`, `T-2`); `of 12` is two words of a
+  sentence. **`_unreadable_component_names`/`_unreadable_names_sentence` are
+  the one definition** — options walked, read FRESH everywhere, because the
+  saved policies carrying `out of 12)` and `10` predate the check and one is
+  CONFIRMED. `find_unreadable_components.py` calls them, never its own walk.
+- **An unreadable name blocks `/outline/confirm`** (409, `needs_reread`) —
+  confirming is one tap and students tap without reading.
+- **A label with no letter in it is not a label** (`_looks_like_grading_label`).
+  PHYS1004's quiz row states a count: `Weekly quizzes` / `10` / `15%` filed
+  15% under a component named `10`, and `Quizzes 10 x 1.5% = 15%` added one
+  named `=`. A digit or an operator can only ever qualify a name.
 - **`_OUTLINE_MAX_WEIGHTS` (80) bounds `_local_outline_analysis`**, which is
   superlinear in grading-label-like lines.
 - **Contacts: the model answers, the server checks the answer against the

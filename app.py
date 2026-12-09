@@ -976,6 +976,11 @@ def _dashboard_course_grades(user_id, codes):
             # here looking like every other card. The marker is the card's;
             # the sentence is the title, the way `failed_rule` already works.
             "weights_warning": (result.get("weights_suspect") or {}).get("message", ""),
+            # And where the reading is too thin to report, the card prints no
+            # number at all. "It says nothing rather than saying nothing
+            # useful" -- a figure here with CHECK beside it is still a figure,
+            # and this is the one card a student sees without asking.
+            "scheme_warning": (result.get("scheme_incomplete") or {}).get("message", ""),
         }
     return out
 
@@ -991,7 +996,12 @@ _STANDING_FIELDS = ("official_grade", "letter_grade", "official_status", "mode",
                     # A scheme that does not add up makes the figure beside it
                     # wrong, so the warning travels with the figure rather
                     # than being left to whichever screen remembers to ask.
-                    "weights_suspect")
+                    "weights_suspect",
+                    # And where the reading is too thin to report at all, this
+                    # is what replaces the figure. It travels for the same
+                    # reason: a screen that had to remember to ask would be
+                    # the screen that printed the number.
+                    "scheme_incomplete")
 # What `standingNote` needs from a multi-option course, and nothing else. The
 # whole option carries its components, its pass rules and its own breakdown,
 # none of which a one-line figure reads.
@@ -4025,6 +4035,16 @@ def _looks_like_grading_label(name):
         return False
     if _QUALIFIER_ONLY_FRAGMENT.match(lower):
         return False
+    # A label with no letter in it is not a label. PHYS1004's grade table is
+    # "Weekly quizzes" / "10" / "15%" in three cells, and the count cell
+    # passed this gate: the lookahead in `_extract_components_from_section`
+    # saw "10" as a DIFFERENT component starting, abandoned "Quizzes", and
+    # then filed 15% under a component literally named "10" -- which is what
+    # user 10's saved PHYS1004 policy carries. The same gate let "Quizzes 10
+    # x 1.5% = 15%" contribute a component named "=" worth 15 beside the real
+    # one worth 1.5. A digit or an operator can only ever qualify a name.
+    if not re.search(r'[a-z]', lower):
+        return False
     return True
 
 
@@ -6414,7 +6434,8 @@ def home():
         if found:
             card.update(grade=found["grade"], grade_letter=found["letter"],
                         grade_status=found["status"], grade_failed_rule=found["failed_rule"],
-                        grade_weights_warning=found.get("weights_warning") or "")
+                        grade_weights_warning=found.get("weights_warning") or "",
+                        grade_scheme_warning=found.get("scheme_warning") or "")
 
     course_titles = {
         "SYSC2004": "Object-Oriented Programming",
@@ -11741,8 +11762,69 @@ def _component_name_is_readable(name):
         return False
     if raw.count(")") > raw.count("(") or raw.count("]") > raw.count("["):
         return False
+    # A short code paired with a number names something -- "A1", "Q3", "T2"
+    # are how plenty of outlines label assignments, quizzes and tests. Without
+    # this, the word test below never sees a two-letter word and the name is
+    # called unreadable, which now blocks the confirm button: a false positive
+    # here costs a student their grade screen.
+    # Glued or hyphenated only: "of 12" is two words of a sentence tail and
+    # has to keep failing the word test below.
+    if re.search(r"(?i)\b[a-z]{1,3}-?\d+\b", raw):
+        return True
     words = re.findall(r"[a-z]{2,}", raw.lower())
     return any(word not in _FUNCTION_WORDS for word in words)
+
+
+def _unreadable_component_names(analysis):
+    """Every name in a scheme that names nothing, computed FRESH.
+
+    The flag `_flag_unreadable_component_names` writes is only ever as old as
+    the analysis: PHYS1004's three saved policies carry `out of 12)` and `10`
+    and no flag at all, because they were read before the check existed. So
+    anything that acts on this -- the confirm gate, an operator's scan --
+    reads the names again rather than trusting a stored field, for the same
+    reason `_weights_do_not_total` is never stored.
+
+    Options are walked too: a scheme can state a component only inside one,
+    and the member carries its own copy of the name.
+    """
+    bad, seen = [], set()
+
+    def look(comp, where):
+        name = str(_component_source_name(comp) or "").strip()
+        # One row per distinct name: a component repeated across four options
+        # is one bad name, not four.
+        if not name or name.lower() in seen or _component_name_is_readable(name):
+            return
+        seen.add(name.lower())
+        bad.append({"name": name, "where": where, "weight": comp.get("weight")})
+
+    if not isinstance(analysis, dict):
+        return bad
+    for comp in analysis.get("components") or []:
+        if isinstance(comp, dict):
+            look(comp, "")
+    for opt in analysis.get("grading_options") or []:
+        if not isinstance(opt, dict):
+            continue
+        label = str(opt.get("option_name") or opt.get("name") or "an option")
+        for comp in opt.get("components") or []:
+            if isinstance(comp, dict):
+                look(comp, label)
+    return bad
+
+
+def _unreadable_names_sentence(bad):
+    """The one wording. The server owns it; four screens print it."""
+    if not bad:
+        return ""
+    quoted = ", ".join('"%s"' % x["name"] for x in bad[:4])
+    return ("Nexora could not read the name of %s in this outline (it read %s). "
+            "The weight is kept, but it cannot say where marks belong under a "
+            "name like that. Read the outline again, or rename the component, "
+            "before relying on a grade for this course."
+            % ("a component" if len(bad) == 1 else "%d components" % len(bad),
+               quoted))
 
 
 def _flag_unreadable_component_names(parsed):
@@ -11759,25 +11841,14 @@ def _flag_unreadable_component_names(parsed):
     operator has to be able to list every analysis in this state and re-read
     them.
     """
-    bad = []
-    for comp in parsed.get("components") or []:
-        if not isinstance(comp, dict):
-            continue
-        name = str(comp.get("name") or "").strip()
-        if name and not _component_name_is_readable(name):
-            bad.append(name)
-    if not bad:
+    found = _unreadable_component_names(parsed)
+    if not found:
         # Idempotent: this runs more than once on the same model down the
         # pipeline, and a repair between passes must be able to clear it.
         parsed.pop("unreadable_components", None)
         return parsed
-    parsed["unreadable_components"] = bad
-    quoted = ", ".join('"%s"' % x for x in bad[:4])
-    sentence = ("Nexora could not read the name of %s in this outline (it read "
-                "%s). The weight is kept, but check the outline and rename it, "
-                "or re-read the outline, before relying on where marks are "
-                "filed." % ("a component" if len(bad) == 1
-                            else "%d components" % len(bad), quoted))
+    parsed["unreadable_components"] = [x["name"] for x in found]
+    sentence = _unreadable_names_sentence(found)
     existing = parsed.get("ambiguities")
     if not isinstance(existing, list):
         existing = []
@@ -12486,7 +12557,11 @@ def _uncovered_gradebook_items(user_id,course):
     `unasked` tells the page whether there is anything left to ask about.
     """
     out=[]
-    for row in SyncedGrade.query.filter_by(user_id=user_id,course_full=course).all():
+    all_rows=SyncedGrade.query.filter_by(user_id=user_id,course_full=course).all()
+    # Every row, including the mapped ones skipped below: an item's share of
+    # the gradebook is a share of the WHOLE gradebook.
+    points_total=_gradebook_points_total(all_rows)
+    for row in all_rows:
         if row.map_source in _STUDENT_DECIDED_MAP: continue
         if row.mapped_to: continue
         if _grade_is_display_only(row): continue
@@ -12500,7 +12575,7 @@ def _uncovered_gradebook_items(user_id,course):
                     "course_weight":row.course_weight,
                     # Too big, or too plainly an exam, for "nothing fits" to
                     # be the end of it. See `_item_must_be_placed`.
-                    "must_place":_item_must_be_placed(row),
+                    "must_place":_item_must_be_placed(row,points_total),
                     "unasked":row.map_source not in _MODEL_DECIDED_MAP})
     return sorted(out,key=lambda x:str(x["name"]).lower())
 
@@ -12935,6 +13010,83 @@ def _weights_do_not_total(analysis):
     }
 
 
+# A scheme covering less than this much of the course was not read with a gap
+# in it; most of the outline was missed. Deliberately far from the weights
+# tolerance (99-101): "do these add up" is a question about arithmetic and is
+# answered BESIDE the figure, where this one decides whether there is a figure
+# at all.
+_SCHEME_COVERAGE_FLOOR = 80.0
+
+
+def _scheme_looks_incomplete(analysis, weights=None, uncovered=None):
+    """Is this reading of the outline too thin to report a grade from?
+
+    ELEC2607A's saved analysis found "Labs" and nothing else -- no midterms,
+    no final, on a course whose gradebook carries a Final Exam worth 50 and
+    two midterms worth 20 each. Nexora reported a grade for it: an average of
+    the labs, printed in the place, size and wording a grade over the whole
+    course is printed in. Nothing on the screen said it was a quarter of the
+    course, because `_weights_do_not_total` says its sentence BESIDE the
+    figure and a sentence beside a wrong number is still a wrong number.
+
+    Three ways a reading can be too thin to report, each one structural and
+    none of them a vocabulary list:
+
+      * the weights cover far less of the course than the course is
+      * marks arrived that the scheme has no home for, a model looked, and
+        they are too heavy for "nothing fits" to be the answer
+      * a component's name is not a name, so there is no saying what the
+        marks filed under it are
+
+    Computed FRESH on every read, never stored, for `_weights_do_not_total`'s
+    reasons: every policy already saved was saved without it, and a stored
+    flag goes stale on the next edit. Returns None when there is nothing to
+    say -- "no scheme at all" is a different fact, said in a different place
+    (`_why_no_scheme`), and this must not be what answers it.
+    """
+    if not isinstance(analysis, dict):
+        return None
+    if not ((analysis.get("components") or []) or
+            (analysis.get("grading_options") or [])):
+        return None
+    reasons, message, coverage = [], "", None
+    base = None if not isinstance(weights, dict) else weights.get("base")
+    if base is not None and float(base) < _SCHEME_COVERAGE_FLOOR:
+        coverage = round(float(base), 2)
+        reasons.append("coverage")
+        message = ("This outline was read as only %.0f%% of the course, so a "
+                   "grade worked out from it would be a grade of part of the "
+                   "course. Read the outline again, or add what is missing, "
+                   "before relying on a figure here." % coverage)
+    orphans = [str(x.get("name") or "") for x in (uncovered or [])
+               if isinstance(x, dict) and x.get("must_place")
+               and not x.get("unasked")]
+    if orphans:
+        reasons.append("unplaced")
+        if not message:
+            message = ("%s arrived that nothing in this outline accounts for: "
+                       "%s. %s too big to leave out, so Nexora is not "
+                       "reporting a grade until %s somewhere to go."
+                       % ("A mark" if len(orphans) == 1 else "Marks",
+                          ", ".join(orphans[:4]),
+                          "It is" if len(orphans) == 1 else "They are",
+                          "it has" if len(orphans) == 1 else "they have"))
+    unreadable = _unreadable_component_names(analysis)
+    if unreadable:
+        reasons.append("unreadable")
+        if not message:
+            message = _unreadable_names_sentence(unreadable)
+    if not reasons:
+        return None
+    return {"reason": reasons[0], "reasons": reasons, "coverage": coverage,
+            "items": orphans[:8],
+            "unreadable": [x["name"] for x in unreadable],
+            # The SERVER owns the sentence, as with `weights_suspect`: both
+            # grade panels, the overview card and the dashboard print this one
+            # string rather than four wordings of one fact.
+            "message": message}
+
+
 DEFAULT_TARGET_GRADE = 50.0
 
 
@@ -13134,8 +13286,13 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
     # reads this engine shows the same warning beside the same figure. A
     # scheme that does not add up makes the number below it wrong, and until
     # this existed it was said only in a chip on the outline section.
+    weights_suspect=_weights_do_not_total(analysis)
     extra={'component_rows':breakdown,'uncovered_items':uncovered,
-           'weights_suspect':_weights_do_not_total(analysis)}
+           'weights_suspect':weights_suspect,
+           # A reading that missed most of the outline must not be reported as
+           # a grade at all, which is a stronger answer than the sentence
+           # beside the figure and so a separate flag.
+           'scheme_incomplete':_scheme_looks_incomplete(analysis,weights_suspect,uncovered)}
     options=analysis.get('grading_options') or []
     if options:
         evaluated=[_evaluate_option(opt,row_map,analysis=analysis) for opt in options]
@@ -16504,6 +16661,16 @@ def confirm_course_outline_policy(course_code):
         return jsonify({'error':'Analyze a course outline first.'}),404
     try: analysis=json.loads(profile.grading_json or '{}')
     except Exception: analysis={}
+    # Confirming is one tap and students tap without reading, so the one thing
+    # it must not be able to do is settle a policy with a component Nexora
+    # cannot name. Read FRESH: the three PHYS1004 policies carrying "out of
+    # 12)" and "10" were saved before the check existed and carry no flag, and
+    # one of them is already confirmed.
+    unreadable=_unreadable_component_names(analysis)
+    if unreadable:
+        return jsonify({'error':_unreadable_names_sentence(unreadable),
+                        'unreadable_components':[x['name'] for x in unreadable],
+                        'needs_reread':True}),409
     analysis['confirmed']=True
     analysis['confirmed_at']=datetime.utcnow().isoformat()+'Z'
     profile.grading_json=json.dumps(analysis,ensure_ascii=False)
@@ -17078,13 +17245,17 @@ def _propose_grade_mappings(user_id, course):
     # OUTLINE naming the item, and `sure` on its own is not it.
     outline_row = _outline_row_for(user_id, course)
     source_text = (outline_row.content_text or "") if outline_row is not None else ""
+    # A points-based gradebook states no percentage anywhere, so an item's
+    # share of the whole is the only honest reading of how big it is.
+    points_total = _gradebook_points_total(list(rows.values()))
     for uid, (component, sure) in answers.items():
         row = rows.get(str(uid))
         if row is None or row.map_source in _STUDENT_DECIDED_MAP or row.mapped_to:
             continue
         asked += 1
         if not component:
-            row.map_source = "unplaced" if _item_must_be_placed(row) else "nofit"
+            row.map_source = ("unplaced" if _item_must_be_placed(row, points_total)
+                              else "nofit")
             row.suggested_to = ""
             continue
         match = keys.get(_grade_key(component))
@@ -17096,7 +17267,8 @@ def _propose_grade_mappings(user_id, course):
             # already refused it for that reason. A model saying otherwise is
             # overturning a safety rule rather than adding information, so it
             # is not even offered -- see `_component_is_buried_in_item`.
-            row.map_source = "unplaced" if _item_must_be_placed(row) else "nofit"
+            row.map_source = ("unplaced" if _item_must_be_placed(row, points_total)
+                              else "nofit")
             row.suggested_to = ""
             continue
         if sure and not _outline_names_the_item(source_text, row.name,
@@ -17772,17 +17944,70 @@ _MAJOR_ASSESSMENT_RE = re.compile(
     r"examinations|test|tests)\b", re.I)
 
 
-def _item_must_be_placed(row):
+def _item_must_be_placed(row, points_total=None):
     """Is "nothing fits" an acceptable last word about this grade item?
 
-    Two signals, either one enough, because the two failure modes are not
+    Signals, any one of them enough, because the two failure modes are not
     symmetric. A heavy item filed away silently costs the student the grade;
     a light item shown needlessly costs them a line on a page.
+
+      * a derived COURSE weight at or above the threshold
+      * a name that can only be a whole-course assessment
+      * a weight Nexora could not derive at all
+
+    The last one is the ECOR1034B finding. Its two "Class Activity" items
+    carry `Weight: 10` from Brightspace and `course_weight` **None**: their
+    category states no weight of its own, so `_derive_course_weights`
+    correctly refuses to invent one -- a points-based gradebook states nothing
+    in percent. The 10 is category-relative, not 10% of the course, and this
+    function was right not to read it as one. What it did instead was read
+    the missing number as a SMALL one and file both marks away as `nofit`,
+    which is the same guess in the other direction. **An unknown weight is
+    not a light weight.** So where the LMS stated a weight of its own and
+    Nexora could not turn it into a course weight, the student is asked.
+
+    `points_total` is the gradebook's own total of maximum points, passed by
+    callers that hold every row. Where it is known, an item's share of it is
+    a COMPUTED share of the course and not a guess -- the only honest reading
+    of weight available in a gradebook that never states a percentage.
     """
     weight = _lms_float(getattr(row, "course_weight", None))
-    if weight is not None and weight >= GRADE_ITEM_MUST_PLACE_WEIGHT:
+    if weight is not None:
+        return (weight >= GRADE_ITEM_MUST_PLACE_WEIGHT
+                or bool(_MAJOR_ASSESSMENT_RE.search(
+                    str(getattr(row, "name", "") or ""))))
+    if _MAJOR_ASSESSMENT_RE.search(str(getattr(row, "name", "") or "")):
         return True
-    return bool(_MAJOR_ASSESSMENT_RE.search(str(getattr(row, "name", "") or "")))
+    stated = _lms_float(getattr(row, "lms_weight", None))
+    if stated is not None and stated > 0:
+        return True
+    total = _lms_float(points_total)
+    own = _lms_float(getattr(row, "max_points", None))
+    if total and own and (own / float(total)) * 100.0 >= GRADE_ITEM_MUST_PLACE_WEIGHT:
+        return True
+    return False
+
+
+def _gradebook_points_total(rows):
+    """The gradebook's own total of maximum points, or None.
+
+    What a points-based gradebook has instead of percentages. It is NEVER a
+    grade and never reaches one -- `_derive_course_weights` still refuses to
+    invent a weight from it, for its own stated reasons. The one question it
+    answers is `_item_must_be_placed`'s: is this item big enough that the
+    student has to be asked where it goes?
+
+    Bonus and excluded rows are out of the divisor, for `_check_total`'s
+    reason, and a display-only row has no maximum to add.
+    """
+    total = 0.0
+    for row in rows or []:
+        if getattr(row, "is_bonus", False) or getattr(row, "excluded", False):
+            continue
+        own = _lms_float(getattr(row, "max_points", None))
+        if own and own > 0:
+            total += float(own)
+    return total or None
 
 
 def _reopen_model_decided_mappings(user_id, course):
@@ -19000,6 +19225,7 @@ def _synced_grade_panel(user_id, course):
             .order_by(SyncedGrade.category_name.asc(), SyncedGrade.name.asc()).all())
     catalogue, _analysis = _component_catalogue(user_id, course)
     disagreements, weight_meta = _grade_weight_disagreements(rows, catalogue)
+    points_total = _gradebook_points_total(rows)
     zone = _user_zone(db.session.get(User, user_id))
     items = []
     for row in rows:
@@ -19038,7 +19264,7 @@ def _synced_grade_panel(user_id, course):
             # An item a model declined that is too heavy, or too plainly an
             # exam, to leave at that. The question moves to the student
             # rather than being recorded as settled. See `_item_must_be_placed`.
-            "must_place": _item_must_be_placed(row),
+            "must_place": _item_must_be_placed(row, points_total),
             "conflict": row.conflict or "",
             "is_bonus": bool(row.is_bonus),
             "excluded": bool(row.excluded),

@@ -5330,6 +5330,85 @@ outline said and dropping it loses the weight, which is why
 `_flag_unreadable_component_names` flags rather than fixes. The repair is a
 re-read.
 
+## A grade of a fifth of the course, printed like a grade
+
+2026-12-07. The production runs came back and said four things at once. Three
+PHYS1004 analyses carry a component name that is not a name — `out of 12)` on
+two accounts, `10` on a third, which had CONFIRMED it. ELEC2607A's analysis
+found "Labs" and nothing else, on a course whose gradebook holds a Final Exam
+worth 50 and two midterms worth 20 each. ECOR1034B's two "Class Activity"
+items, Brightspace weight 10, had been filed away as `nofit`.
+
+**The parser bug reproduced, and it was not the one anybody guessed.** The
+theory was a split on the parenthesis. Seven plausible shapes of "Weekly
+quizzes (best 10 out of 12) 15%" through `_local_outline_analysis` all came
+out clean: the qualifier survives on the name where it is on one line, and
+`_QUALIFIER_ONLY_FRAGMENT` already refuses it where it is orphaned on its
+own. What does reproduce is a quiz row that states a COUNT. A grade table
+whose cells are `Weekly quizzes`, `10`, `15%` produced a component named
+`10` worth 15 — the lookahead in `_extract_components_from_section` read the
+count cell as a different component starting, so it abandoned "Quizzes" and
+then adopted the number as a label when the loop reached it. The same gate
+let `Quizzes 10 x 1.5% = 15%` contribute a component named `=` worth 15
+beside the real one worth 1.5, totalling the scheme to 101.5.
+
+One line fixes both: a label with no letter in it is not a label. Afterwards
+the count-cell shape reads `Quizzes 15%`, which is the right name AND the
+right weight — the fix recovers a component rather than only suppressing a
+bad one. `_component_name_is_readable` gained the other direction at the same
+time, because it is now load-bearing: a glued short code (`A1`, `Q3`, `T-2`)
+names something, and without that the word test never sees a two-letter word
+and would have called it unreadable. That matters more than it did, because
+an unreadable name now **blocks the confirm button** — 409 from
+`/api/course/<code>/outline/confirm`, read fresh rather than from the stored
+flag, since all three PHYS1004 policies predate the check and carry no flag
+at all. A false positive there costs a student their grade screen.
+
+**ELEC2607A is a different failure and a worse one.** Nothing was wrong with
+the arithmetic: 20% of a course, marked, averages to a number. It was printed
+in the place, the size and the wording a grade over a whole course is printed
+in, and `_weights_do_not_total` said its sentence beside it — which is the
+whole lesson, because a sentence beside a wrong number is still a wrong
+number. So there is now a stronger answer than a sentence:
+`_scheme_looks_incomplete` withholds the figure. Three structural reasons,
+no vocabulary: coverage below 80% (deliberately far from the 99–101
+tolerance, which answers a different question), a must-place mark a model
+DECLINED, or an unreadable name. The display rule went into
+`static/nexora-standing.js` — `headlineHtml` returns the dash, `standingLine`
+and `previewLine` return the server's sentence ahead of PASS and FAIL — which
+is how one edit reached four screens. A copy per page is how three of them
+would have kept printing the number. `unasked` is what keeps it from firing
+on every first sync: a row nothing has looked at yet is not evidence an
+outline is missing a component.
+
+**ECOR1034B was Nexora guessing in the direction nobody checks.** `Weight:
+10` on those rows is category-relative and their category states no weight,
+so `_derive_course_weights` recorded `course_weight` None — correctly, and
+for the stated reason that a wrong weight is worse than an absent one.
+`_item_must_be_placed` then read the absent number as a SMALL one, which is
+the same guess facing the other way. An unknown weight is not a light weight:
+where the LMS stated a weight of its own and Nexora could not convert it, the
+student is asked. For a gradebook that states no percentage anywhere,
+`_gradebook_points_total` gives an item's share of the gradebook's own
+points, which is computed rather than guessed and still never reaches a
+grade. Two cases in `tests/test_unplaced_grade_items.py` went red on that
+change, both because their fixtures left an item's size unstated and two
+10-point rows make every row half the course. The fixtures now say what they
+mean.
+
+**The re-read needed a refusal, not a flag.** An analysis's last act deletes
+every `GradeEntry` for the course. That is right for one a student pressed —
+a new reading fully replaces the old calculator — and it is not right for one
+an operator runs on somebody else's course from a shell, because a mark they
+typed exists nowhere else and no sync brings it back.
+`scripts/reread_outline.py` checks first and refuses by default, naming each
+typed row and its mark; a row with no score is not a mark, so it never
+blocks, which is what keeps the refusal actionable. `--force` is the operator
+saying out loud that those marks are expendable. `--apply` calls
+`_analyze_outline_row` with `guessed=False`: an operator naming the course and
+the document is a decision, and `auto=True` would have it refuse as an unasked
+reading of a policy already on file.
+
 ## Conventions
 
 - Match the surrounding style in `app.py` — it is dense and compact in places;

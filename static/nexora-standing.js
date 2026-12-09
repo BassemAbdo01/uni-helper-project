@@ -106,6 +106,13 @@
      difference between a number a student can plan with and one they would
      mistake for their transcript. */
   function headlineHtml(d, note) {
+    /* A reading that missed most of the outline has no figure to print. The
+       server decides this (`_scheme_looks_incomplete`); what lives here is
+       the consequence, in the one place every screen's headline comes from --
+       ELEC2607A's labs-only analysis printed a confident percentage on four
+       screens, and a copy of this rule per page is how three of them would
+       have kept printing it. */
+    if (schemeWarning(d)) return '—';
     if (d && d.official_grade !== null && d.official_grade !== undefined) {
       /* Two decimals, because the standing beside it has them and the same
          80 read as `80%` on one screen and `80.00%` on the other. A smaller
@@ -126,6 +133,11 @@
        the same answer in two voices, which is the disagreement in miniature.
        A multi-option PASS names the winning scheme from the response rather
        than from a caller, for the same reason. */
+    /* Before PASS and before FAIL. A verdict rests on the whole scheme, so
+       where most of the scheme is missing the verdict is the loudest thing
+       on the screen that nothing supports. */
+    var thin = schemeWarning(d);
+    if (thin) return thin;
     var status = (d && d.official_status) || 'INCOMPLETE';
     if (status === 'FAIL') return 'A mandatory rule in this outline is not '
       + 'satisfied, even though the numeric grade may be above the pass mark.';
@@ -171,6 +183,11 @@
      it. */
   function previewLine(d) {
     if (!d) return 'Confirm this and Nexora will calculate your grade as marks arrive.';
+    /* The one moment a student has least reason to doubt the reading is the
+       moment they are being asked to confirm it, so this is where a thin
+       reading has to be said rather than a figure printed. */
+    var thin = schemeWarning(d);
+    if (thin) return thin;
     var note = standingNote(d);
     if (d.official_status === 'FAIL') {
       return 'If this is right, a mandatory rule in it is not satisfied. '
@@ -207,9 +224,20 @@
     return (w && w.message) ? String(w.message) : '';
   }
 
+  /* "This outline was read as only 20% of the course" -- or '' when the
+     reading is whole enough to report. The server's sentence again, for
+     `weightsWarning`'s reasons, and the accessor is here so that the two
+     places that ACT on it (the headline, which withholds the figure, and the
+     line under it) read one field in one shape. */
+  function schemeWarning(d) {
+    var s = d && d.scheme_incomplete;
+    return (s && s.message) ? String(s.message) : '';
+  }
+
   window.NexoraStanding = {
     standingNote: standingNote,
     weightsWarning: weightsWarning,
+    schemeWarning: schemeWarning,
     headlineHtml: headlineHtml,
     standingLine: standingLine,
     previewLine: previewLine,

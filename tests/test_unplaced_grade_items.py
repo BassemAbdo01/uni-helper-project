@@ -127,6 +127,14 @@ def seed(nx, user_id, rows):
             id=uuid4().hex, user_id=user_id, course_full=COURSE,
             origin="brightspace", item_uid="bs:%s" % name, name=name,
             grade_type="Numeric", points=8.0, max_points=10.0,
+            # Stated, because the size of an item is the question these
+            # cases are about and a fixture that leaves it out is answered
+            # by whatever `_item_must_be_placed` can infer -- which now
+            # includes an item's share of the gradebook's own points, and two
+            # 10-point rows make every one of them half the course. Small and
+            # unremarkable is the default here; the cases that are about a
+            # heavy item say so in the NAME, which is the other signal.
+            course_weight=0.5,
             displayed="8 / 10", map_source=source, suggested_to=suggested))
     nx.db.session.commit()
 

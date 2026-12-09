@@ -129,6 +129,9 @@
        Calculate button used to be. The target is a picker inside the
        sentence, so the question and its control are the same object. */
     .need-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin:0 0 16px;font-size:15px;color:#F6DFB8}
+    /* A class that sets `display` out-ranks `[hidden]`, and this one is
+       toggled with `el.hidden` when there is no figure to aim at. */
+    #needLine[hidden]{display:none}
     .need-target{color:#B8B1A5;font-size:13px}
     .need-target select{margin-left:4px;padding:4px 8px;border-radius:999px;border:1px solid #4A4336;background:#1E1B17;color:#F6DFB8;font:inherit;font-size:13px;cursor:pointer}
 
@@ -216,6 +219,10 @@
     .grade-headline .official-status{margin:0;padding:20px}
     .grade-headline .official-status>strong{font-size:44px;line-height:1.1}
     .grade-headline .official-status>strong small{font-size:15px}
+    /* Toggled with `el.hidden`, so nothing here may set `display` -- the
+       trap that rendered `#markUnplacedList` open. The id rule carries it. */
+    .reread-offer{margin:8px 0 0}
+    #rereadOffer[hidden]{display:none}
     /* BOTTOM, behind one toggle. A summary that looks like a quiet link
        rather than a call to action: the student who wants the audit will
        look for it, and nobody else should be drawn into it. `list-style`
@@ -509,6 +516,15 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
                wording around them changed. -->
           <section class="grade-headline" id="gradeHeadline">
             <div id="gradeOutcome" class="grade-result grade-result-rich">Enter a mark below and Nexora works out where you stand.</div>
+            {# The offer, where there is no figure to show. `standingLine`
+               already says WHY (the server's sentence), and a sentence that
+               names a button is the `unconfirmedNote` mistake -- so this is
+               a control and not words. It leads to the intake rather than
+               re-running by itself: which document to read is the student's
+               answer, and `auto` is what makes it a guess. #}
+            <p class="reread-offer" id="rereadOffer" hidden>
+              <button type="button" class="action" id="rereadBtn">Read my outline again</button>
+            </p>
           </section>
           {# UNDER the grade, on every course, permanently. Directly beneath
              the figure and not at the foot of the page, because a disclaimer
@@ -1263,14 +1279,31 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
      the same course in the same minute. The engine was never the problem --
      `current_on_completed` and `completed_weight` have been on the response
      the whole time -- so a copy per page was the whole of it. */
-  const {standingNote,headlineHtml,standingLine,weightsWarning}=window.NexoraStanding;
+  const {standingNote,headlineHtml,standingLine,weightsWarning,schemeWarning}=window.NexoraStanding;
+  /* Shown only where the server says the reading is too thin to report a
+     grade from, and hidden again the moment it is not -- a re-read offer left
+     on a healthy course reads as Nexora doubting a number it is printing. */
+  function paintReread(d){
+    const thin=!!schemeWarning(d);
+    const box=document.getElementById('rereadOffer');
+    if(box)box.hidden=!thin;
+    /* The whole line, not its sentence: "Nothing left to calculate" is a
+       claim about a course, and every wording of it reads as one next to
+       "for a pass (50%)". A target picker for a grade Nexora is not
+       reporting has nothing to pick. */
+    const need=document.getElementById('needLine');
+    if(need)need.hidden=thin;
+  }
   /* A scheme that does not add up makes the figure above it wrong, so the
      warning sits INSIDE the status panel rather than in the review chips
      three sections down -- that is where it used to be said, beside a
      confident percentage that nothing contradicted. The sentence is the
      server's; `esc` is required because the scheme name in it is model
      output. */
-  function weightsWarnHtml(d){const w=weightsWarning(d);return w?`<p class="status-warn">${esc(w)}</p>`:''}
+  /* Silent where the reading is too thin to report at all: `standingLine` is
+     already saying that, and both sentences say part of the course is
+     missing. Two warnings for one fact reads as two problems. */
+  function weightsWarnHtml(d){if(schemeWarning(d))return '';const w=weightsWarning(d);return w?`<p class="status-warn">${esc(w)}</p>`:''}
   /* The scale note only when the scale is DECIDING something here. It used
      to print on every unconfigured account, including a course showing
      `87.65% so far` and no letter anywhere on the page -- a sentence asking
@@ -1279,6 +1312,11 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
      a number; where neither is on the screen it has no job. */
   function scaleNoteHtml(d){
     if(d.grading_scale_configured)return '';
+    /* And not where the figure has been withheld: the letter it would turn
+       into is exactly what is no longer on the screen, so this would be
+       asking a student to go and configure something that changes nothing
+       they can see -- the same mistake, one screen further on. */
+    if(schemeWarning(d))return '';
     const rules=(d.letter_rule_results||[]).length>0;
     if(!d.letter_grade&&!rules)return '';
     return '<p class="meta">Using the starter scale. Save your university '
@@ -1390,7 +1428,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
     el.innerHTML=`<div class="pass-rules-live">${(d.pass_rules||[]).map(ruleHtml).join('')}${(d.letter_rule_results||[]).map(x=>`<div class="rule-live ${x.passed===true?'ok':x.passed===false?'bad':''}"><strong>${x.scope==='prerequisite'?'Prerequisite eligibility':'Letter-grade rule'}: ${esc(x.message)}</strong><span>${x.needs_scale?'Set your grading scale in Settings':`${x.actual_letter||'—'} · requires ${x.required_letter}${x.required_numeric!==null?` (${x.required_numeric}%+)`:''}`}</span></div>`).join('')}</div>`}
 
   function unconfirmedNote(err){const outcome=document.getElementById('gradeOutcome');if(!outcome)return;if(!/confirm the detected grading policy/i.test((err&&err.message)||''))return;outcome.innerHTML='<div class="official-status">Your marks are saved. Confirm the grading policy above and Nexora will report your official standing.</div>'}
-  async function calculateGradeOutcomes(){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(need)need.textContent=needSentence(d)}else{const status=d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML='';if(need)need.textContent=needSentence(d)}paintRules(d);return d}
+  async function calculateGradeOutcomes(){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=schemeWarning(d)?'CHECK':d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(need)need.textContent=needSentence(d)}else{const status=schemeWarning(d)?'CHECK':d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML='';if(need)need.textContent=needSentence(d)}paintRules(d);paintReread(d);return d}
   /* The chips and the Calculate button are gone: the target is a picker
      inside the sentence, and changing it recalculates. Nothing to press. */
   (function(){const t=document.getElementById('targetGrade');if(!t)return;
@@ -1400,6 +1438,11 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
       catch(e){if(need)need.textContent=e.message}};})();
   if(document.getElementById('gradeOutcome'))calculateGradeOutcomes().catch(unconfirmedNote);
   paintSyncNotices();
+  /* Which document to read is the student's answer, so the offer leads to
+     the intake, where every detected outline has its own button. */
+  (()=>{const b=document.getElementById('rereadBtn');if(!b)return;
+    b.onclick=()=>{const box=document.getElementById('outlineSource');
+      if(box)box.scrollIntoView({behavior:'smooth',block:'start'})}})();
 
   async function readJsonSafe(r){try{return await r.json()}catch{return {error:`Nexora's server had a temporary problem (HTTP ${r.status}). Please try again in a moment.`}}}
   function setOutlineWorking(status,text){status.className='outline-status meta is-working';status.innerHTML=`<span class="spinner" aria-hidden="true"></span><span>${text}</span>`;}

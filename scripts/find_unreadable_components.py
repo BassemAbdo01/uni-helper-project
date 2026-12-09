@@ -63,36 +63,15 @@ def _readonly(db):
 def _bad_names(nx, analysis):
     """Every component name in this analysis that names nothing.
 
-    Options are walked as well as the component list: an option's member
-    carries its own copy of the name (`source`), and a scheme can state a
-    component only inside one.
+    The real function, not a restatement: `_unreadable_component_names` is
+    what the confirm gate refuses on and what the analysis pipeline flags, so
+    a scan with its own walk of the scheme would be reporting its own
+    opinion. It had one, and it already differed -- it read an option
+    member's `source` only, where the app also accepts `component` and
+    `label`.
     """
-    seen = []
-    for comp in analysis.get("components") or []:
-        if isinstance(comp, dict):
-            name = str(comp.get("name") or "").strip()
-            if name and not nx._component_name_is_readable(name):
-                weight = comp.get("weight")
-                seen.append((name, weight, "component"))
-    for option in analysis.get("grading_options") or []:
-        if not isinstance(option, dict):
-            continue
-        label = str(option.get("option_name") or "option")
-        for member in option.get("components") or []:
-            if not isinstance(member, dict):
-                continue
-            name = str(member.get("source") or member.get("name") or "").strip()
-            if name and not nx._component_name_is_readable(name):
-                seen.append((name, member.get("weight"), label))
-    # One row per distinct name: a component repeated across four options is
-    # one bad name, not four, and counting it four times makes the headline
-    # figure mean nothing.
-    out = []
-    for name, weight, where in seen:
-        if any(name == x[0] for x in out):
-            continue
-        out.append((name, weight, where))
-    return out
+    return [(x["name"], x.get("weight"), x.get("where") or "component")
+            for x in nx._unreadable_component_names(analysis)]
 
 
 def main():

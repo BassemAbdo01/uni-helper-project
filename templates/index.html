@@ -470,10 +470,15 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line-2);border
                        number like any other. One word, because a card has
                        room for one; the server's own sentence is the title,
                        exactly as `grade_failed_rule` already works. #}
-                    <span class="grade{% if c.grade_status == 'FAIL' %} bad{% elif c.grade_weights_warning %} unsure{% endif %}"
-                          {% if c.grade_weights_warning %}title="{{ c.grade_weights_warning }}"{% elif c.grade_failed_rule %}title="{{ c.grade_failed_rule }}"{% endif %}>
-                      <b>{{ '%.1f'|format(c.grade) }}%</b>
-                      {% if c.grade_status == 'FAIL' %}<i>FAIL</i>{% elif c.grade_weights_warning %}<i>CHECK</i>{% elif c.grade_letter %}<i>{{ c.grade_letter }}</i>{% endif %}
+                    {# And where the reading of the outline is too thin to
+                       report at all (`_scheme_looks_incomplete`), no number:
+                       ELEC2607A's labs-only analysis would otherwise put a
+                       confident 73% on the one card a student sees without
+                       asking for it. #}
+                    <span class="grade{% if c.grade_status == 'FAIL' and not c.grade_scheme_warning %} bad{% elif c.grade_weights_warning or c.grade_scheme_warning %} unsure{% endif %}"
+                          {% if c.grade_scheme_warning %}title="{{ c.grade_scheme_warning }}"{% elif c.grade_weights_warning %}title="{{ c.grade_weights_warning }}"{% elif c.grade_failed_rule %}title="{{ c.grade_failed_rule }}"{% endif %}>
+                      {% if not c.grade_scheme_warning %}<b>{{ '%.1f'|format(c.grade) }}%</b>{% endif %}
+                      {% if c.grade_scheme_warning %}<i>CHECK</i>{% elif c.grade_status == 'FAIL' %}<i>FAIL</i>{% elif c.grade_weights_warning %}<i>CHECK</i>{% elif c.grade_letter %}<i>{{ c.grade_letter }}</i>{% endif %}
                     </span>
                   {% endif %}
                   <span class="foot">
