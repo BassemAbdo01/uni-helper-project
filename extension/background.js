@@ -227,6 +227,38 @@ async function api(path, options = {}) {
   return data;
 }
 
+/* What KIND of failure this was, in the server's vocabulary.
+   The extension classifies (it is the only thing that can see a missing tab
+   or a refused permission) and the SERVER writes the sentence, which is the
+   rule the whole extension follows -- and here it also means the wording of
+   what to do about a failing sync can be corrected on a deploy instead of
+   waiting on a Web Store review. */
+function troubleCode(error) {
+  const text = String((error && error.message) || '');
+  if (error && error.code === 'AUTH_EXPIRED') return 'expired';
+  if (/connection expired|sign in again/i.test(text)) return 'expired';
+  if (/open your university|in a tab/i.test(text)) return 'no_tab';
+  if (/permission|allow/i.test(text)) return 'permission';
+  if (/extension key|does not recognise|401/i.test(text)) return 'token';
+  if (/failed to fetch|networkerror|timed out|econn/i.test(text)) return 'network';
+  return 'server';
+}
+
+/* Report a sync that never reached any other endpoint, and take back the
+   sentence to show. Never allowed to throw: a reporter that breaks the error
+   path is worse than the error, and this runs inside a catch. */
+async function reportSyncFailure(error) {
+  try {
+    const answer = await api('/api/sync/failed', {
+      method: 'POST',
+      body: { code: troubleCode(error), message: String((error && error.message) || '').slice(0, 300) }
+    });
+    return (answer && answer.trouble) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function brightspaceFetch(path, options = {}) {
   const cfg = await getConfig();
   const origin = normalizeOrigin(options.origin || cfg.brightspaceOrigin);
@@ -1231,8 +1263,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: true });
     } catch (error) {
       const expired = error.code === 'AUTH_EXPIRED' || /connection expired|sign in again/i.test(error.message || '');
-      await setStatus({ running: false, phase: expired ? 'reconnect-required' : 'error', connectionExpired: expired, error: error.message });
-      sendResponse({ ok: false, error: error.message, connectionExpired: expired });
+      /* The second time the same thing fails, "sign in again" has already
+         been tried and has not worked. The server counts the run and hands
+         back what to say; the popup prints it instead of repeating itself. */
+      const trouble = await reportSyncFailure(error);
+      await setStatus({ running: false, phase: expired ? 'reconnect-required' : 'error',
+                        connectionExpired: expired, error: error.message, trouble });
+      sendResponse({ ok: false, error: error.message, connectionExpired: expired, trouble });
     }
   })();
   return true;

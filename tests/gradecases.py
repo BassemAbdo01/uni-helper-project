@@ -157,7 +157,11 @@ def rows(result):
 COURSE_KEYS = ("current_on_completed", "completed_weight", "remaining_weight",
                "required_final", "max_with_perfect_final", "official_grade",
                "official_status", "needed_average", "best_possible",
-               "worst_possible", "letter_grade")
+               "worst_possible", "letter_grade",
+               # Whether the reading is too thin to report at all. `None` is
+               # the load-bearing expectation: it says this course's figure
+               # is NOT withheld, which is the thing BIOL1103 lost.
+               "scheme_incomplete")
 
 
 def _close(got, want):
@@ -228,13 +232,31 @@ def check_pass_rules(case, result):
 def check_uncovered(case, result):
     if "uncovered_items" not in case["expect"]:
         return []
-    want = sorted(case["expect"]["uncovered_items"])
+    expected = case["expect"]["uncovered_items"]
+    # A dict asks about the FACTS Nexora recorded against each uncovered item
+    # -- whether it is heavy enough to put to the student, and whether it is
+    # heavy enough to withhold the course's figure. A list of names alone
+    # cannot tell a 50% final from an orientation quiz, and those two are the
+    # whole question. See `_item_must_be_placed` / `_item_blocks_a_grade`.
+    rows_by_name = {str(x.get("name")): x
+                    for x in ((result or {}).get("uncovered_items") or [])
+                    if isinstance(x, dict)}
+    want = sorted(expected)
     got = sorted(str(x.get("name") if isinstance(x, dict) else x)
                  for x in ((result or {}).get("uncovered_items") or []))
     if got != want:
         return ["expected %s flagged as not covered by the scheme, got %s"
                 % (want, got)]
-    return []
+    if not isinstance(expected, dict):
+        return []
+    problems = []
+    for name, facts in expected.items():
+        row = rows_by_name.get(name) or {}
+        for key, value_wanted in (facts or {}).items():
+            if bool(row.get(key)) != bool(value_wanted):
+                problems.append("%s: %s expected %s, got %s"
+                                % (name, key, value_wanted, row.get(key)))
+    return problems
 
 
 def check_schemes(case, result):

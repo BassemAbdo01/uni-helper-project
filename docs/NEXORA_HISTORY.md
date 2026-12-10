@@ -5519,6 +5519,226 @@ one document per course — and rides back on `/api/sync/content` as
 had and decides nothing, which is the same split as every other line that
 interprets an LMS payload, and a test reads its source to say so.
 
+## Points out of twenty-three are not a fifth of the course
+
+BIOL1103 on production, 2026-12-09. The Grades tab printed CHECK and no grade
+at all, because two items were "too big to leave out": `Lab Introduction Quiz`
+and `Lab Plagiarism Quiz`. Both are orientation quizzes. Both carry **no course
+weight whatsoever**. What they do carry is a maximum: 23 points and 22 points.
+
+`_gradebook_points_total` existed to give a points-only gradebook a computed
+share — if every item in the book is marked out of something and nothing states
+a weight, an item worth 23 of 180 points is worth about 13% of the course, and
+13% is worth asking about. That reasoning is sound for a gradebook that really
+is points-only. BIOL1103's is not: it states weights for Labs, the Midterm and
+the Final, and the two orientation quizzes sit in a category with no weight at
+all, which is the gradebook saying they are not part of the grade.
+
+So the points share was computed anyway, came out above
+`GRADE_ITEM_MUST_PLACE_WEIGHT`, and `_item_must_be_placed` said both marks had
+to be placed. `_scheme_looks_incomplete` then saw must-place items with nowhere
+to go and withheld the figure — a student with every real mark in was shown no
+grade because of two quizzes worth nothing.
+
+**A weight is never a max score.** That rule was already in CLAUDE.md, written
+after a contribution was read as a mark. This was the same error wearing a
+different hat: a count of points was read as a share of the course.
+`_gradebook_points_total` is deleted.
+
+### Asking and withholding are two different questions
+
+Deleting the points share alone would have broken the other direction.
+ECOR1034B's "Class Activity" rows state `Weight: 10` with `course_weight`
+None — the 10 is category-relative and the category states no weight — and the
+rule earned there is that **an unknown course weight is not a light one**: ask
+the student. If "no course weight" simply meant "ignore", that rule would be
+gone.
+
+The two needs are not the same question, so they are no longer the same
+predicate:
+
+* `_item_must_be_placed` — is this worth ASKING the student about? A stated
+  `lms_weight` with no derivable course weight still qualifies. ECOR1034B is
+  unchanged.
+* `_item_blocks_a_grade` — is this worth WITHHOLDING a grade over? Only a
+  **course weight** of at least `GRADE_ITEM_MUST_PLACE_WEIGHT`. Nothing else.
+  A points total never reaches it, and neither does a name.
+
+Asking costs a tap. Withholding costs the student the only number they came
+for. They were never the same decision and should never have shared an answer.
+
+### An orientation quiz is not part of the scheme
+
+`_looks_like_orientation_item` is the second half, and it is a **precondition
+plus a signal**, the shape `_looks_non_academic` uses one screen over: the
+item must state no course weight **and** its name must say introduction,
+orientation, plagiarism, academic integrity, syllabus, welcome, getting
+started or safety **and** `_MAJOR_ASSESSMENT_RE` must not match it. A weighted
+"Integrity Midterm" is a midterm. The word on its own decides nothing.
+
+Such an item is not must-place, never blocks a grade, and — the part that was
+missed first time — **is not matched by name either**.
+
+The corpus case failed on its first run with `Labs: expected 90.0%, got 94.0`
+and no uncovered items at all. The two quizzes were not sitting unplaced; they
+were being filed *into* Labs. `_stems_match` is a prefix on a token boundary in
+either direction, and "Lab" is a prefix of "Labs", so `Lab Introduction Quiz`
+matched the Labs component and its 23/23 was averaged in with the real lab
+marks. The scheme was not blocked any more — it was quietly wrong, which is
+worse. `_map_grade_item` now skips the name and category tiers for one of
+these (the id tier still runs: an `AssociatedTool.ToolItemId` is the LMS
+stating the join, not a guess), and the model-apply path and
+`_suggestion_that_still_stands` refuse it the same way
+`_component_is_buried_in_item` is refused — `_outline_names_the_item` remains
+the one licence to overturn a string rule.
+
+No `map_source='skip'` is forged for them. That value means the student
+decided, and they have not. The effect is "not part of my scheme" without the
+claim.
+
+`tests/corpus/item_weight.py` carries the shape: weights on Labs, Midterm and
+Final, a weightless orientation category holding two point-scored quizzes, and
+the expectation that both are uncovered, neither must-place, neither blocking,
+`scheme_incomplete` None and the grade reported.
+
+### Two buttons that said nothing
+
+From the same report. "Review" and "Place them" are what the toggles over the
+conflicts list and the unplaced list said. Neither names what pressing it does
+or how much work it is. They now count: "See the 3 differences" and "Choose
+where 4 marks go", singular where there is one.
+
+And the CHECK box — the panel that appears when the scheme is too thin to
+report — offered **Read my outline again** whatever the reason. For an
+unreadable component name that is the right fix. For marks with nowhere to go
+it is not: the outline is fine, and re-reading it deletes every typed mark for
+the course. `paintReread` now takes the button from
+`scheme_incomplete.reason`, and an `unplaced` reason offers "Choose where they
+go", which opens the list it is talking about instead.
+
+
+## Where every course stands, and a sync that keeps failing
+
+Bassem's, 2026-12-09, after the BIOL1103 round: course status on every Grades
+card and on the dashboard — On track / At risk / Off track, always with the
+reason and one next step, riskiest first, and never based on a typed mark the
+LMS has not posted.
+
+### A verdict is arithmetic or it is nothing
+
+`_course_status` says one of four words, and every one of them is answerable
+from `_rule_verdict`'s own vocabulary. Nothing here invents a margin:
+
+* **Off track** — a pass rule has already failed, or `course_high` (the
+  ceiling: full marks on everything outstanding) is below the pass mark. There
+  is no arrangement of the remaining work that passes.
+* **At risk** — reachable, but the rest of the course has to average more than
+  what has been achieved so far. That is a comparison between two numbers the
+  engine already computes, not a threshold somebody chose.
+* **On track** — above the pass mark, with no failed rule.
+* **Waiting** — nothing is marked. `completed_weight`, not the standing,
+  decides this: a standing of 0 with nothing marked and a standing of 0 with
+  everything marked are opposite facts.
+
+A reading too thin to report (`scheme_incomplete`) returns **no status at
+all**. A card that cannot state a figure must not state a verdict either; the
+one that says "CHECK" is already saying the honest thing.
+
+Two orderings were wrong before a browser ever saw them, and both were caught
+by writing a case rather than by reasoning:
+
+`test_a_ceiling_under_the_pass_mark_is_off_track` failed with
+`at_risk != off_track`, and the code was right: zeros on a 40% Labs and a 30%
+Midterm leave a 30% final that cannot reach a 50% pass mark — but the first
+draft of that fixture left exactly 50% outstanding against a 50% pass mark,
+which is reachable, precisely. Exactly-reachable is not off track.
+`test_a_course_that_can_still_reach_the_pass_mark_exactly_is_not_off_track`
+pins the boundary.
+
+Then the same test failed on the sentence: the failed-rule branch ran first
+and used the rule's own message, which for an overall minimum is often the
+bare label "Overall course minimum" — true, and useless. The ceiling sentence
+now wins, because it says the number.
+
+### The card must not print two different averages
+
+The browser caught what twelve tests had not. SYSC2310A's card read
+"79.29–80.82% so far" beside "you are averaging 96.3%". Both were true. The
+figure is computed from every mark including a typed, unposted Final Exam; the
+verdict is computed from `_posted_result_for_status`, which blanks every
+`provisional_component` through `_hypothetical_rows` and asks the engine
+again — because Bassem's rule is that a verdict may never rest on a mark the
+LMS has not posted. Two correct numbers, no explanation, and a student left to
+guess which one Nexora means.
+
+The verdict still ignores the typed mark. The card now says so: "The Final
+Exam you entered is not counted here: Brightspace has not posted it yet."
+`_student_lms_label`'s reasoning, one screen over — naming the wrong LMS costs
+the sentence its credibility.
+
+The same visit caught "Overall course minimum" being printed as the *next
+step*. A next step has to be something to do. The pending rule is now chosen
+structurally rather than by its wording: `_evaluate_pass_rules` carries each
+rule's `type` through into its result (it had not before, so downstream code
+had nothing but the sentence to go on), the overall minimum is never a next
+step — the figure beside it already states the pass mark — and a message with
+no digit in it is a label, not advice.
+
+### Riskiest first, said twice
+
+`_grades_overview` sorts on `_COURSE_STATUS_RANK`, and the route sorts again
+on the same key with the code as a tie-break. Both, deliberately: the route's
+own `overview.sort(key=lambda c: c["code"])` had silently undone the first
+one, and the page shipped with the at-risk course third. A second sort
+downstream is how an ordering gets lost, so neither screen now depends on the
+other remembering. The DASHBOARD's course grid is deliberately not reordered —
+it is sorted by code because reordering it made courses look dropped.
+
+### "Sign in again" is not an answer the second time
+
+Bassem's, same day: if a sync fails twice in a row, show the specific reason
+and one concrete fix, never a repeated "sign in" prompt.
+
+The extension said one sentence for every failure that looked like an expired
+session — "Open Brightspace, sign in again, then sync" — and said it again
+every hour, for as long as it kept failing. If signing in fixes it, it fixes
+it the first time. The second time, the instruction is the problem.
+
+Three columns on `User`, for `reminded_at`/`reminder_state`'s reason — they
+are three facts, not one: `sync_fail_count`, `sync_fail_code`, `sync_fail_at`.
+Three rules hold the count honest:
+
+* a **different** code resets the run. Two different problems in a row is not
+  one problem twice, and escalating on the raw count would tell a student that
+  signing in has not helped when nobody asked them to sign in.
+* only a **success** clears it. A run is consecutive failures.
+* **nothing is said on the first failure.** A sync that fails once and works on
+  the retry is ordinary. An alarm on every one of those is how a student
+  learns to ignore the one that matters.
+
+`_SYNC_TROUBLE` and `_SYNC_TROUBLE_AGAIN` are two sentences per code and a
+second pair for the second time, and a test asserts that every code has both
+and that they differ — a gap in the table would quietly fall back to the
+generic pair for exactly the failure somebody bothered to name.
+
+**The extension classifies and the server writes the sentence.** `troubleCode`
+in the worker is the only thing that can see a missing tab or a refused
+permission, so it maps the failure to a code and `POST /api/sync/failed`
+answers with what to say. That is the rule the whole extension follows — it is
+transport — and it has a second edge here: the wording of what to do about a
+failing sync can be corrected on a deploy instead of waiting on a Web Store
+review, which is exactly the situation in which waiting is worst.
+
+It is on Nexora's own pages too, not just in the popup. The rail's "last
+synced" line cannot say that syncing is BROKEN: a sync that has not worked
+since Tuesday and one that is not due until tomorrow print the same date.
+`sync_trouble` is read in the context processor for `sync_seen`'s reason — the
+rail is on every page — and shown only from the second failure. Amber, not
+red: nothing of the student's is lost or wrong, their marks are simply not
+arriving, and the colour that means "your grade is in danger" has to keep
+meaning only that.
+
+
 ## Conventions
 
 - Match the surrounding style in `app.py` — it is dense and compact in places;

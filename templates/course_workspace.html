@@ -589,7 +589,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
             <p class="conflict-line">
               <span id="markConflictsSummary"></span>
               <button type="button" class="conflict-more" id="markConflictsToggle"
-                      aria-expanded="false" aria-controls="markConflictsList">Review</button>
+                      aria-expanded="false" aria-controls="markConflictsList">See the differences</button>
             </p>
             <ul class="conflict-list" id="markConflictsList" hidden></ul>
           </section>
@@ -605,7 +605,7 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
             <p class="conflict-line">
               <span id="markUnplacedSummary"></span>
               <button type="button" class="conflict-more" id="markUnplacedToggle"
-                      aria-expanded="false" aria-controls="markUnplacedList">Place them</button>
+                      aria-expanded="false" aria-controls="markUnplacedList">Choose where they go</button>
             </p>
             <ul class="conflict-list" id="markUnplacedList" hidden></ul>
           </section>
@@ -1387,6 +1387,17 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
   function paintReread(d){
     const thin=!!schemeWarning(d);
     const box=document.getElementById('rereadOffer');
+    const btn=document.getElementById('rereadBtn');
+    /* **The fix offered has to be the fix.** Where the figure is withheld
+       because marks have nowhere to go, re-reading the outline is not what
+       is wrong with it and a student who presses it gets the same screen
+       back. The server says WHY it is withholding (`reason`), so the button
+       follows that: the marks, or the document. */
+    const why=((d&&d.scheme_incomplete)||{}).reason||'';
+    if(btn){
+      btn.textContent=why==='unplaced'?'Choose where they go':'Read my outline again';
+      btn.dataset.fix=why==='unplaced'?'marks':'reread';
+    }
     if(box)box.hidden=!thin;
     /* The whole line, not its sentence: "Nothing left to calculate" is a
        claim about a course, and every wording of it reads as one next to
@@ -1488,9 +1499,14 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
         document.getElementById('markConflictsSummary').textContent=e.message}
     });
     const more=document.getElementById('markConflictsToggle');
+    /* "Review" says nothing about what is behind it or how much of it there
+       is. The label is the thing itself and carries the count, so a student
+       knows what the button costs them before they press it. */
+    const shut=rows.length===1?'See the difference':`See the ${rows.length} differences`;
+    more.textContent=shut;
     more.onclick=()=>{const open=list.hidden;list.hidden=!open;
       more.setAttribute('aria-expanded',String(open));
-      more.textContent=open?'Hide':'Review'};
+      more.textContent=open?'Hide':shut};
     box.hidden=false;
   }
   /* Marks that arrived and fit nothing on the scheme.
@@ -1546,9 +1562,15 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
       };
     });
     const more=document.getElementById('markUnplacedToggle');
+    /* "Place them" is Nexora's word for its own bookkeeping, not the
+       student's for the thing they are about to do. The label says what
+       pressing it is for and how many marks it is about. */
+    const shut=rows.length===1?'Choose where this mark goes'
+                              :`Choose where ${rows.length} marks go`;
+    more.textContent=shut;
     more.onclick=()=>{const open=list.hidden;list.hidden=!open;
       more.setAttribute('aria-expanded',String(open));
-      more.textContent=open?'Hide':'Place them'};
+      more.textContent=open?'Hide':shut};
     box.hidden=false;
   }
   function paintRules(d){const el=document.getElementById('passRulesLive');if(!el)return;
@@ -1570,7 +1592,17 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
   /* Both offers lead to the intake rather than re-reading by themselves:
      which document to read is the student's answer, not Nexora's. */
   ['rereadBtn','ppRereadBtn'].forEach(id=>{const b=document.getElementById(id);if(!b)return;
-    b.onclick=()=>{const box=document.getElementById('outlineSource');
+    b.onclick=()=>{
+      /* Where the marks are what is missing, the fix is three lines up this
+         same page and not at the intake: open the list and go there. */
+      if(b.dataset.fix==='marks'){
+        const list=document.getElementById('markUnplacedList');
+        const more=document.getElementById('markUnplacedToggle');
+        if(list&&more&&list.hidden)more.click();
+        const panel=document.getElementById('markUnplaced');
+        if(panel){panel.scrollIntoView({behavior:'smooth',block:'center'});return}
+      }
+      const box=document.getElementById('outlineSource');
       if(box)box.scrollIntoView({behavior:'smooth',block:'start'})}});
 
   async function readJsonSafe(r){try{return await r.json()}catch{return {error:`Nexora's server had a temporary problem (HTTP ${r.status}). Please try again in a moment.`}}}

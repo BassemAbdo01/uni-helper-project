@@ -958,11 +958,26 @@ def _dashboard_course_grades(user_id, codes):
             # shape this has never met must not take the dashboard down.
             app.logger.exception("dashboard grade failed for %s", code)
             continue
-        if error or not result or result.get("official_grade") is None:
+        if error or not result:
+            continue
+        # Where a course is still running there is no official grade, and
+        # until the status line existed that meant the card said nothing at
+        # all -- which is most of a term. The grade and the status are two
+        # separate facts now: the figure appears when it is final, the
+        # verdict whenever it can be proved.
+        status = _course_status(_posted_result_for_status(user_id, code, result),
+                                result.get("lms_label") or "",
+                                result.get("provisional_components") or ())
+        if result.get("official_grade") is None and not status:
             continue
         failed = next((r.get("message") for r in (result.get("pass_rules") or [])
                        if r.get("passed") is False), "")
         out[code] = {
+            "status_state": (status or {}).get("state") or "",
+            "status_label": (status or {}).get("label") or "",
+            "status_reason": (status or {}).get("reason") or "",
+            "status_next": (status or {}).get("next") or "",
+            "status_rank": (status or {}).get("rank", 4),
             "grade": result["official_grade"],
             "letter": result.get("letter_grade") or "",
             # FAIL is a real answer and the card has to be able to say it. The
@@ -1025,6 +1040,196 @@ def _standing_projection(result):
          "standing": o.get("standing"), "counted_weight": o.get("counted_weight")}
         for o in (result.get("options") or [])]
     return out
+
+
+_COURSE_STATUS_RANK = {"off_track": 0, "at_risk": 1, "unknown": 2, "on_track": 3}
+# The word itself, here, for the reason every other fact on these screens has
+# one place: two screens printing two different words for one verdict is the
+# same bug as two printing two different numbers.
+_COURSE_STATUS_LABEL = {"off_track": "Off track", "at_risk": "At risk",
+                        "on_track": "On track", "unknown": "Waiting"}
+
+
+def _status_pct(value):
+    """A percentage for a sentence: one decimal, and no trailing .0."""
+    return _trim_number(round(float(value), 1))
+
+
+def _posted_result_for_status(user_id, course, result):
+    """`result`, but with the marks the LMS has not posted taken back out.
+
+    A status is a claim about where a course IS, and a mark the student typed
+    ahead of the gradebook is a claim about where they think it is going.
+    `_marks_waiting_on_the_lms` already stops such a mark finishing a course;
+    this is the same rule one step further on, because "On track" computed
+    from a final exam mark somebody guessed is exactly the sentence that
+    makes a student stop working.
+
+    The FIGURE on the card still comes from the real result -- planning with
+    a typed mark is what the calculator is for. Only the verdict refuses it.
+    Costs a second engine call, and only for a course that has one.
+    """
+    waiting = result.get("provisional_components") or []
+    if not waiting:
+        return result
+    blanks = {_grade_key(name): {"score": None} for name in waiting}
+    try:
+        posted, error = _compute_official_result(user_id, course, hypothetical=blanks)
+    except Exception:                                            # noqa: BLE001
+        app.logger.exception("posted-only status failed for %s", course)
+        return None
+    return None if (error or not posted) else posted
+
+
+def _course_status(result, lms_label="", waiting=()):
+    """`_course_verdict` with its word attached, and its basis said out loud.
+
+    `waiting` is what `_posted_result_for_status` took back out. The card
+    above this line still prints the student's own running standing, so a
+    verdict computed without those marks has to SAY so or the card
+    contradicts itself: SYSC2310 read "79.29-80.82% so far" beside "you are
+    averaging 96.3%", which is the two-numbers-one-student bug this file is
+    mostly a record of. One clause, naming the mark and whose answer is
+    missing.
+    """
+    out = _course_verdict(result, lms_label)
+    if not out:
+        return None
+    out["label"] = _COURSE_STATUS_LABEL.get(out["state"], "")
+    names = [str(x) for x in (waiting or []) if str(x)]
+    if names and out["state"] != "unknown":
+        out["reason"] = "%s The %s you entered is not counted here: %s has not posted it yet." % (
+            out["reason"],
+            names[0] if len(names) == 1 else "%s and %d other marks" % (names[0], len(names) - 1),
+            lms_label or "your university")
+    return out
+
+
+def _course_verdict(result, lms_label=""):
+    """On track / At risk / Off track, with the reason and one next step.
+
+    One definition, read by the Grades overview and the dashboard card, for
+    the reason every other number here has one: two screens disagreeing about
+    whether a student is failing is worse than neither of them saying.
+
+    The vocabulary is `_rule_verdict`'s, not a mood. **Off track means
+    something can no longer be met** -- a pass rule already False, or a
+    ceiling below the pass mark -- and nothing softer is allowed to borrow
+    the word. **At risk compares two real numbers**: what the rest of the
+    course has to average against what the student has been averaging. No
+    invented margin, no "close to the line", because a threshold nobody can
+    point to is a guess with a confident face on it.
+
+    Where it cannot say, it says `unknown` and prints no verdict -- the
+    dashboard card's rule, one screen over: it says nothing rather than
+    saying nothing useful.
+    """
+    if not result:
+        return None
+    if (result.get("scheme_incomplete") or {}).get("message"):
+        # The reading itself is too thin to report as a grade, so it is far
+        # too thin to report as a verdict. The card already prints CHECK.
+        return None
+    pass_mark = result.get("pass_mark")
+    low, high = result.get("course_low"), result.get("course_high")
+    rules = result.get("pass_rules") or []
+    failed = next((r for r in rules if r.get("passed") is False), None)
+    status = str(result.get("official_status") or "")
+    remaining = result.get("remaining_weight")
+
+    # A finished course is not heading anywhere: it is decided, and the
+    # engine has already said which way.
+    if status == "FAIL":
+        return {"state": "off_track",
+                "reason": (failed or {}).get("message") or "This course did not pass.",
+                "next": "Ask your instructor what your options are.",
+                "rank": 0}
+    if status == "PASS":
+        return {"state": "on_track", "reason": "Every mark is in and this course passed.",
+                "next": "Nothing left to do.", "rank": 3}
+
+    # The ceiling comes FIRST where it is known, because it is the fact about
+    # the whole course and the rule that fails with it is the overall
+    # minimum -- whose `message` is often the bare label "Overall course
+    # minimum", which tells a student nothing they can check. A COMPONENT
+    # rule carries a real sentence and wins below.
+    if (pass_mark is not None and high is not None
+            and high + 1e-9 < float(pass_mark)):
+        return {"state": "off_track",
+                "reason": "Full marks on everything left would finish at %s%%, under the %s%% needed to pass."
+                          % (_status_pct(high), _status_pct(pass_mark)),
+                "next": "No mark still to come can reach it. Ask your instructor what your options are.",
+                "rank": 0}
+    if failed:
+        # True of the RULE, not a mood: `_rule_verdict` only answers False
+        # where the requirement can no longer be met whatever is outstanding.
+        return {"state": "off_track", "reason": failed.get("message") or "A pass rule can no longer be met.",
+                "next": "No mark still to come can change this. Ask your instructor what your options are.",
+                "rank": 0}
+    if pass_mark is None or low is None or high is None:
+        return None
+
+    standing = result.get("current_on_completed")
+    if standing is None:
+        # A multi-option course: the standing is the best option still open,
+        # which is the same figure the card prints above this line.
+        standings = [o.get("standing") for o in (result.get("options") or [])
+                     if o.get("eligible") and o.get("standing") is not None]
+        standing = max(standings) if standings else None
+    # `completed_weight` decides whether there is anything to report, never
+    # the standing itself: `current_on_completed` is 0 with nothing marked,
+    # and 0% is also a real and alarming standing. The two must not share an
+    # answer. A multi-option course carries the same fact per option.
+    marked = result.get("completed_weight")
+    if marked is None:
+        counted = [o.get("counted_weight") for o in (result.get("options") or [])
+                   if o.get("eligible") and o.get("counted_weight") is not None]
+        marked = max(counted) if counted else None
+    if not marked or standing is None:
+        return {"state": "unknown",
+                "reason": ("Nothing has been posted for this course yet."
+                           if not lms_label else
+                           "%s has not posted a mark for this course yet." % lms_label),
+                "next": "Nexora will say where this stands as soon as a mark arrives.",
+                "rank": 2}
+
+    # What the rest of the course has to average, from the same bounds the
+    # pass rules are answered against: earned + x*(remaining) >= pass.
+    span = float(high) - float(low)
+    needed = None if span <= 1e-9 else (float(pass_mark) - float(low)) / span * 100
+    # A next step has to be a thing to DO. Two rules are not: the overall
+    # minimum, which the reason above already states in full, and any rule
+    # whose message is a bare label -- "Overall course minimum" read as the
+    # one thing Nexora had to say about a course going fine. A requirement
+    # that names a threshold on a component is the one worth carrying.
+    pending = next((r for r in rules
+                    if r.get("passed") is None
+                    and str(r.get("type") or "") != "overall_minimum"
+                    and any(ch.isdigit() for ch in str(r.get("message") or ""))),
+                   None)
+    if needed is not None and needed > float(standing) + 1e-9:
+        return {"state": "at_risk",
+                "reason": "You are averaging %s%% so far; the rest of the course has to average %s%% to pass."
+                          % (_status_pct(standing), _status_pct(needed)),
+                "next": ("The %s%% still to be marked is where that has to come from."
+                         % _status_pct(remaining) if remaining else
+                         "Enter the marks you have, so Nexora can be sure."),
+                "rank": 1}
+    reason = ("You are averaging %s%% over the %s%% marked so far, above the %s%% pass mark."
+              % (_status_pct(standing), _status_pct(marked or 0), _status_pct(pass_mark))
+              if marked else
+              "You are averaging %s%% so far, above the %s%% pass mark."
+              % (_status_pct(standing), _status_pct(pass_mark)))
+    if pending:
+        # On track overall and a requirement still open is still on track --
+        # `_rule_verdict` says None, and None is not a warning. It is what
+        # the next step is for.
+        return {"state": "on_track", "reason": reason,
+                "next": pending.get("message") or "", "rank": 3}
+    return {"state": "on_track", "reason": reason,
+            "next": ("Keep it there: %s%% of the course is still to be marked."
+                     % _status_pct(remaining) if remaining else "Nothing left to do."),
+            "rank": 3}
 
 
 def _policy_preview(user_id, course):
@@ -1159,7 +1364,19 @@ def _grades_overview(user_id, courses):
         card["result"] = _standing_projection(result)
         card["failed_rule"] = next((r.get("message") for r in (result.get("pass_rules") or [])
                                     if r.get("passed") is False), "")
+        # The verdict is answered from what the LMS has actually posted, while
+        # the figure above it stays the student's own running standing. See
+        # `_posted_result_for_status`.
+        card["status"] = _course_status(_posted_result_for_status(user_id, code, result),
+                                        result.get("lms_label") or "",
+                                        result.get("provisional_components") or ())
         out.append(card)
+    # Riskiest first, and stable within a rank so a course keeps its place
+    # between visits. A card with nothing to say sorts last: it is the one
+    # kind that cannot be urgent. The caller sorts again on the same key
+    # with the code as a tie-break; both are here so neither screen depends
+    # on the other remembering.
+    out.sort(key=lambda c: _COURSE_STATUS_RANK.get((c.get("status") or {}).get("state"), 4))
     return out
 
 
@@ -1218,6 +1435,15 @@ class User(db.Model, UserMixin):
     outline_sweep_at = db.Column(db.DateTime, nullable=True)
     sync_status = db.Column(db.String(30), default="never")
     sync_message = db.Column(db.Text, default="Not synchronized yet.")
+    # How many times in a ROW a sync has failed, and what it failed with.
+    # Three columns because they are three facts, the `reminded_at` /
+    # `reminder_state` split: how often, what kind, and when last. A count
+    # is what separates "that didn't work, try again" from "telling you to
+    # sign in again is not helping" -- the second time a student is handed
+    # the same instruction, the instruction is the problem.
+    sync_fail_count = db.Column(db.Integer, default=0)
+    sync_fail_code = db.Column(db.String(40), default="")
+    sync_fail_at = db.Column(db.DateTime, nullable=True)
     extension_token = db.Column(db.String(128), default="")
     # The feed URL is handed to Google, which cannot log in, so the token in
     # the path is the whole of the authentication. It is issued on demand and
@@ -1908,6 +2134,12 @@ def ensure_schema_columns():
             "grades_notice_done": "BOOLEAN DEFAULT FALSE",
             "sync_status": "VARCHAR(30) DEFAULT 'never'",
             "sync_message": "TEXT DEFAULT 'Not synchronized yet.'",
+            # A sync that keeps failing has to be able to say so. Without
+            # these three lines every query against `user` raises
+            # UndefinedColumn on Postgres, which is every page.
+            "sync_fail_count": "INTEGER DEFAULT 0",
+            "sync_fail_code": "VARCHAR(40) DEFAULT ''",
+            "sync_fail_at": "TIMESTAMP NULL",
             "extension_token": "VARCHAR(128) DEFAULT ''",
         },
         "feedback": {
@@ -2445,6 +2677,122 @@ def load_feed_url():
 def save_feed_url(feed_url):
     current_user.feed_url = feed_url.strip()
     db.session.commit()
+
+
+# What went wrong, and the one thing to do about it. Two sentences per code,
+# and a SECOND pair for the second time in a row -- because the first fix has
+# by then been tried and has not worked, and handing a student the same
+# instruction again is how an app tells somebody it is not listening.
+# Bassem's, 2026-12-09: "never a repeated sign in prompt".
+#
+# A closed list, with `_SYNC_TROUBLE_FALLBACK` for anything else: a code
+# nobody has written a sentence for still gets a streak and still says the
+# count out loud, because the honest answer to an unknown failure is that it
+# is unknown and has now happened twice.
+_SYNC_TROUBLE = {
+    "expired": ("Your university signed Nexora out of Brightspace.",
+                "Open Brightspace in a tab, sign in, then press Sync in the extension."),
+    "no_tab": ("Nexora could not find Brightspace open in this browser.",
+               "Open your university's Brightspace in a tab, then press Sync."),
+    "permission": ("Nexora is not allowed to read your university's site yet.",
+                   "Press Sync and choose Allow when the browser asks."),
+    "network": ("Your university's server did not answer.",
+                "Try again in a few minutes — this one is usually theirs, not yours."),
+    "server": ("Nexora could not store the last sync.",
+               "It has been recorded. Press Sync again from the extension."),
+    "token": ("Nexora does not recognise this extension any more.",
+              "Open Nexora in a tab while signed in, then press Sync again."),
+    "feed": ("Your calendar feed address did not answer.",
+             "Check the address on the Brightspace page, or paste a fresh one."),
+}
+_SYNC_TROUBLE_AGAIN = {
+    "expired": ("Signing in again has not fixed this. Some universities end "
+                "the session Nexora reads while leaving the page you see "
+                "signed in.",
+                "Open Brightspace, go to My Courses, and press Sync while that "
+                "page is open. If it keeps happening, tell Nexora — that is "
+                "worth a fix rather than a retry."),
+    "no_tab": ("Nexora still cannot find Brightspace in this browser.",
+               "Check it is the same browser profile you installed the "
+               "extension in — a second Chrome profile has its own extensions."),
+    "permission": ("Nexora still has no permission for your university's site.",
+                   "Open the extension's own settings in Chrome and allow it on "
+                   "your university's address."),
+    "network": ("Your university's server has not answered twice now.",
+                "Leave it for an hour. Nothing on your side will change this."),
+    "server": ("Nexora has failed to store this sync twice.",
+               "This one is Nexora's. Tell it what course you were syncing — "
+               "nothing of yours has been lost."),
+    "token": ("Nexora still does not recognise this extension.",
+              "Sign out of Nexora and back in, which issues the extension a "
+              "fresh key."),
+    "feed": ("The feed address has failed twice.",
+             "Generate a new address in Brightspace and paste it in again — an "
+             "old one stops working when your password changes."),
+}
+_SYNC_TROUBLE_FALLBACK = ("A sync failed.",
+                          "Press Sync again from the extension.")
+_SYNC_TROUBLE_FALLBACK_AGAIN = (
+    "Nexora has not managed to sync twice in a row.",
+    "Tell Nexora what you were syncing — two failures in a row is a bug "
+    "rather than something to keep retrying.")
+
+
+def record_sync_failure(user, code, message=""):
+    """One failed sync, and whether it is the same failure as last time.
+
+    The streak resets on a DIFFERENT code as well as on a success: two
+    different problems in a row is not one problem happening twice, and
+    escalating on the count alone would tell a student that signing in has
+    not helped when they have not been asked to sign in yet.
+    """
+    code = str(code or "")[:40] or "server"
+    same = str(getattr(user, "sync_fail_code", "") or "") == code
+    user.sync_fail_count = (int(getattr(user, "sync_fail_count", 0) or 0) + 1
+                            if same else 1)
+    user.sync_fail_code = code
+    user.sync_fail_at = datetime.utcnow()
+    if message:
+        user.sync_message = str(message)[:500]
+    user.sync_status = "error"
+    db.session.commit()
+    return _sync_trouble(user)
+
+
+def clear_sync_trouble(user):
+    """A sync that worked. The streak is about consecutive failures, so the
+    only thing that may clear it is one of them succeeding."""
+    if not int(getattr(user, "sync_fail_count", 0) or 0):
+        return False
+    user.sync_fail_count = 0
+    user.sync_fail_code = ""
+    db.session.commit()
+    return True
+
+
+def _sync_trouble(user):
+    """What to tell the student, or None while there is nothing to tell.
+
+    Nothing at all on the FIRST failure: a sync that fails once and works on
+    the retry is ordinary, and an alarm on every one of those is how a
+    student learns to ignore the one that matters.
+    """
+    streak = int(getattr(user, "sync_fail_count", 0) or 0)
+    if streak < 1:
+        return None
+    code = str(getattr(user, "sync_fail_code", "") or "")
+    repeated = streak >= 2
+    table = _SYNC_TROUBLE_AGAIN if repeated else _SYNC_TROUBLE
+    fallback = _SYNC_TROUBLE_FALLBACK_AGAIN if repeated else _SYNC_TROUBLE_FALLBACK
+    reason, fix = table.get(code) or fallback
+    return {"streak": streak, "code": code, "repeated": repeated,
+            "reason": reason, "fix": fix,
+            # Shown only from the second failure. The first one carries the
+            # sentences so the extension can say something useful in its own
+            # popup, and the WEBSITE asks for `show` -- a student who never
+            # opened the popup should not meet an alarm about a retry that
+            # may already have worked.
+            "show": repeated}
 
 
 def load_last_sync():
@@ -3556,10 +3904,14 @@ def auto_sync_if_needed():
     db.session.commit()
     try:
         counts, _ = perform_feed_sync()
+        clear_sync_trouble(current_user)
         return {"ran": True, "ok": True, "counts": counts}
     except Exception as exc:
         app.logger.warning("Automatic Brightspace sync failed: %s", exc)
         save_sync_result("error", f"Automatic sync failed: {exc}", successful=False)
+        # Counted, so a feed that cannot succeed says WHY on the second try
+        # rather than backing off silently for ever.
+        record_sync_failure(current_user, "feed", str(exc)[:300])
         return {"ran": True, "ok": False, "counts": {}}
 
 
@@ -6501,7 +6853,13 @@ def home():
             card.update(grade=found["grade"], grade_letter=found["letter"],
                         grade_status=found["status"], grade_failed_rule=found["failed_rule"],
                         grade_weights_warning=found.get("weights_warning") or "",
-                        grade_scheme_warning=found.get("scheme_warning") or "")
+                        grade_scheme_warning=found.get("scheme_warning") or "",
+                        # Where the course is heading, which is a different
+                        # fact from the grade and survives having no grade.
+                        status_state=found.get("status_state") or "",
+                        status_label=found.get("status_label") or "",
+                        status_reason=found.get("status_reason") or "",
+                        status_next=found.get("status_next") or "")
 
     course_titles = {
         "SYSC2004": "Object-Oriented Programming",
@@ -12668,9 +13026,6 @@ def _uncovered_gradebook_items(user_id,course):
     """
     out=[]
     all_rows=SyncedGrade.query.filter_by(user_id=user_id,course_full=course).all()
-    # Every row, including the mapped ones skipped below: an item's share of
-    # the gradebook is a share of the WHOLE gradebook.
-    points_total=_gradebook_points_total(all_rows)
     # Read once, and only where there is a proposal to re-check. See
     # `_suggestion_that_still_stands`: a rule is applied where a model
     # ANSWERS, and these rows answered before the rule existed.
@@ -12690,7 +13045,10 @@ def _uncovered_gradebook_items(user_id,course):
                     "course_weight":row.course_weight,
                     # Too big, or too plainly an exam, for "nothing fits" to
                     # be the end of it. See `_item_must_be_placed`.
-                    "must_place":_item_must_be_placed(row,points_total),
+                    "must_place":_item_must_be_placed(row),
+                    # Asking and blocking are two questions. Only this one
+                    # may withhold the course's figure.
+                    "blocks_grade":_item_blocks_a_grade(row),
                     "unasked":row.map_source not in _MODEL_DECIDED_MAP})
     return sorted(out,key=lambda x:str(x["name"]).lower())
 
@@ -12822,6 +13180,7 @@ def _evaluate_pass_rules(analysis,row_map,course_grade,final_override=None,
             # in the scheme. It stays visible so the student can correct it,
             # and stays unenforced, because enforcing it can only fail them.
             results.append({'message':rule.get('message') or typ,'passed':None,'state':'pending',
+                            'type':typ or '',
                             'actual':None,'required':rule.get('minimum_percent'),'note':unmatched})
             continue
         required=_rule_minimum(rule)
@@ -12893,6 +13252,13 @@ def _evaluate_pass_rules(analysis,row_map,course_grade,final_override=None,
                   'the number, so it is not being checked.')
         if ok is False: failed=True
         results.append({'message':rule.get('message') or typ,'passed':ok,
+                        # WHICH requirement this is, carried through rather
+                        # than guessed from its wording downstream: the
+                        # overall minimum is not a next step (the figure
+                        # beside it already states the pass mark), and
+                        # `_course_status` had nothing but the sentence to
+                        # tell it apart from a component's own requirement.
+                        'type':typ or '',
                         'state':'pass' if ok is True else 'fail' if ok is False else 'pending',
                         'actual':None if actual is None else round(actual,2),'required':required,
                         'note':note or ('' if ok is not None else 'Waiting on a mark that has not been entered yet.')})
@@ -13173,19 +13539,25 @@ def _scheme_looks_incomplete(analysis, weights=None, uncovered=None):
                    "grade worked out from it would be a grade of part of the "
                    "course. Read the outline again, or add what is missing, "
                    "before relying on a figure here." % coverage)
+    # `blocks_grade`, not `must_place`: the generous rule decides who gets
+    # ASKED, and withholding the course's whole figure needs the strict one.
+    # BIOL1103's two unweighted orientation quizzes -- 23 and 22 points --
+    # were "too big to leave out" and took the grade down with them.
     orphans = [str(x.get("name") or "") for x in (uncovered or [])
-               if isinstance(x, dict) and x.get("must_place")
+               if isinstance(x, dict) and x.get("blocks_grade")
                and not x.get("unasked")]
     if orphans:
         reasons.append("unplaced")
         if not message:
-            message = ("%s arrived that nothing in this outline accounts for: "
-                       "%s. %s too big to leave out, so Nexora is not "
-                       "reporting a grade until %s somewhere to go."
-                       % ("A mark" if len(orphans) == 1 else "Marks",
-                          ", ".join(orphans[:4]),
-                          "It is" if len(orphans) == 1 else "They are",
-                          "it has" if len(orphans) == 1 else "they have"))
+            # One calm line, and the fix is choosing where they go rather
+            # than reading the outline again -- which is what the button
+            # beside it now offers. Four sentences of "too big to leave out"
+            # read as an accusation about work the student has done.
+            message = ("%s nowhere to go in this outline — %s — so Nexora is "
+                       "not reporting a grade for this course yet."
+                       % ("One mark has" if len(orphans) == 1
+                          else "%d marks have" % len(orphans),
+                          ", ".join(orphans[:4])))
     unreadable = _unreadable_component_names(analysis)
     if unreadable:
         reasons.append("unreadable")
@@ -13503,6 +13875,11 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
             'mode':'multiple_options','target':target,'target_label':aim['label'],'target_saved':aim['saved'],'target_letter':aim['letter'],'options':evaluated,'best_option':best,
             'official_grade':official_grade,'official_status':official_status,'pass_rules':rule_results,
             'required_final_by_option':required,'best_required_final':best_required,
+            # Same two names as the single-scheme return, for `_course_status`:
+            # over the options still open, because the official grade is the
+            # best of them.
+            'course_low':None if not course_bounds or course_bounds[0] is None else round(course_bounds[0],2),
+            'course_high':None if not course_bounds or course_bounds[1] is None else round(course_bounds[1],2),
             'pass_mark':float(analysis.get('pass_mark') or (profile.pass_mark if profile else 50)),
             'final_minimum':analysis.get('final_minimum', profile.final_minimum if profile else None),
             **extra,**decorated,
@@ -13579,7 +13956,16 @@ def _compute_official_result(user_id, course, target=None, assumed_other_average
             # Reporting 105 beside a figure computed over 100 is the app
             # disagreeing with itself in the space of one card.
             'completed_weight':round(completed_weight if GRADE_RULES_LEGACY else base_completed,2),
-            'completed_weight_with_bonus':round(completed_weight,2),'remaining_weight':round(remaining,2),'current_on_completed':round(current_on_completed,2),'needed_average':None if needed_average is None else round(needed_average,2),'required_final':None if required_final is None else round(required_final,2),'max_with_perfect_final':None if max_with_perfect_final is None else round(max_with_perfect_final,2),'best_possible':round((earned+remaining)/scheme_total*100,2) if scheme_total else 0,'worst_possible':round(earned/scheme_total*100,2) if scheme_total else 0,**extra,**decorated}, None
+            'completed_weight_with_bonus':round(completed_weight,2),'remaining_weight':round(remaining,2),'current_on_completed':round(current_on_completed,2),'needed_average':None if needed_average is None else round(needed_average,2),'required_final':None if required_final is None else round(required_final,2),'max_with_perfect_final':None if max_with_perfect_final is None else round(max_with_perfect_final,2),'best_possible':round((earned+remaining)/scheme_total*100,2) if scheme_total else 0,'worst_possible':round(earned/scheme_total*100,2) if scheme_total else 0,
+            # The two facts `_course_status` answers from, named the same in
+            # both return shapes so there is one status rule rather than one
+            # per mode. `course_bounds` is what the pass rules themselves are
+            # answered against -- the floor the marks already guarantee and
+            # the ceiling full marks on the rest would reach.
+            'pass_mark':float(analysis.get('pass_mark') or (profile.pass_mark if profile else 50)),
+            'course_low':None if not course_bounds else round(course_bounds[0],2),
+            'course_high':None if not course_bounds else round(course_bounds[1],2),
+            **extra,**decorated}, None
 
 
 @app.route("/api/course/<course_code>/grade-outcomes", methods=["POST"])
@@ -17008,6 +17394,8 @@ def sync_courses():
     # the extension could read the enrolments API. See _prune_courses.
     if payload.get("replace") and payload.get("complete") and courses:
         result.update(_prune_courses(user, courses, payload.get("origin")))
+    # A sync that worked is the only thing that ends a run of failures.
+    clear_sync_trouble(user)
     return jsonify({"ok": True, **result})
 
 
@@ -17200,6 +17588,37 @@ def extension_sync_status():
     })
 
 
+@app.route("/api/sync/failed", methods=["POST"])
+@csrf_exempt   # bearer token, no cookie
+def sync_failed():
+    """The extension reporting a sync that never reached the server.
+
+    An expired session, no Brightspace tab, a permission the student has not
+    granted: none of those produce a request to any other endpoint, so until
+    this existed a sync could fail every hour for a week and Nexora's own
+    pages would show nothing but a stale "last synced" date.
+
+    **The sentence comes back from here rather than being written in the
+    popup.** It is the rule the whole extension follows -- the extension is
+    transport -- and it has a second edge here: the wording of what to do
+    about a failing sync can be corrected on a deploy instead of waiting on
+    a Web Store review, which is exactly the situation where waiting is
+    worst.
+    """
+    user = _extension_user_from_request()
+    if not user:
+        return jsonify({"error": "Invalid or missing extension token."}), 401
+    payload = request.get_json(silent=True) or {}
+    code = str(payload.get("code") or "")[:40]
+    if code not in _SYNC_TROUBLE:
+        # Not refused: an unknown code still happened, and a streak of
+        # something Nexora has no sentence for is still worth counting. It
+        # is filed under its own name so the next one matches it.
+        code = re.sub(r"[^a-z0-9_]+", "", code.lower())[:40] or "server"
+    trouble = record_sync_failure(user, code, str(payload.get("message") or "")[:300])
+    return jsonify({"ok": True, "trouble": trouble})
+
+
 @app.route("/api/sync/content", methods=["POST"])
 @csrf_exempt   # bearer token, no cookie
 def sync_course_content():
@@ -17225,6 +17644,7 @@ def sync_course_content():
             fetch = _outline_bodies_to_fetch(user.id, course)
             if fetch:
                 result["fetch_bodies"] = fetch
+        clear_sync_trouble(user)
         return jsonify({"ok": True, **result})
     except Exception as exc:                                   # noqa: BLE001
         # S6: the failure has to be recorded OUTSIDE the transaction that
@@ -17236,8 +17656,12 @@ def sync_course_content():
         db.session.rollback()
         app.logger.exception("Content sync failed for user %s", user.id)
         _record_sync_failure(user, payload, exc)
+        # And on the account, so the student is told the SECOND time rather
+        # than being handed "try again from the extension" for ever.
+        trouble = record_sync_failure(user, "server", str(exc)[:300])
         return jsonify({"error": "Nexora could not store this sync. It has been "
-                                 "recorded; try again from the extension."}), 500
+                                 "recorded; try again from the extension.",
+                        "trouble": trouble}), 500
 
 
 @app.route("/api/sync/grades", methods=["POST"])
@@ -17280,7 +17704,10 @@ def sync_grades():
         db.session.rollback()
         app.logger.exception("Grade sync failed for user %s course %s: %s",
                              user.id, course, exc)
-        return jsonify({"error": "Nexora could not store these grades."}), 500
+        trouble = record_sync_failure(user, "server", str(exc)[:300])
+        return jsonify({"error": "Nexora could not store these grades.",
+                        "trouble": trouble}), 500
+    clear_sync_trouble(user)
     return jsonify({"ok": True, "course": course, **counts})
 
 
@@ -17400,29 +17827,31 @@ def _propose_grade_mappings(user_id, course):
     # OUTLINE naming the item, and `sure` on its own is not it.
     outline_row = _outline_row_for(user_id, course)
     source_text = (outline_row.content_text or "") if outline_row is not None else ""
-    # A points-based gradebook states no percentage anywhere, so an item's
-    # share of the whole is the only honest reading of how big it is.
-    points_total = _gradebook_points_total(list(rows.values()))
     for uid, (component, sure) in answers.items():
         row = rows.get(str(uid))
         if row is None or row.map_source in _STUDENT_DECIDED_MAP or row.mapped_to:
             continue
         asked += 1
         if not component:
-            row.map_source = ("unplaced" if _item_must_be_placed(row, points_total)
+            row.map_source = ("unplaced" if _item_must_be_placed(row)
                               else "nofit")
             row.suggested_to = ""
             continue
         match = keys.get(_grade_key(component))
         if not match:
             continue
-        if _component_is_buried_in_item(row.name, match) and not _outline_names_the_item(
-                source_text, row.name, row.category_name):
+        if ((_component_is_buried_in_item(row.name, match)
+             or _looks_like_orientation_item(row))
+                and not _outline_names_the_item(
+                    source_text, row.name, row.category_name)):
             # "Pre-Lab Quiz" is not one of the Labs, and the string tiers
             # already refused it for that reason. A model saying otherwise is
             # overturning a safety rule rather than adding information, so it
             # is not even offered -- see `_component_is_buried_in_item`.
-            row.map_source = ("unplaced" if _item_must_be_placed(row, points_total)
+            # An unweighted orientation quiz is the same shape: the name
+            # tiers refused it on a stated rule, and the outline naming the
+            # item is the one thing that may overturn either.
+            row.map_source = ("unplaced" if _item_must_be_placed(row)
                               else "nofit")
             row.suggested_to = ""
             continue
@@ -18099,7 +18528,56 @@ _MAJOR_ASSESSMENT_RE = re.compile(
     r"examinations|test|tests)\b", re.I)
 
 
-def _item_must_be_placed(row, points_total=None):
+# The quizzes a university puts in front of a course rather than inside its
+# grading scheme: read the lab rules, agree not to plagiarise, find the
+# syllabus. A POSITIVE signal with the `_looks_non_academic` shape -- the two
+# failure modes are not symmetric, so the words are a closed list and the
+# precondition does the safety work.
+_ORIENTATION_ITEM_RE = re.compile(
+    r"\b(introduction|introductory|intro|orientation|onboarding|plagiarism|"
+    r"academic integrity|academic honesty|integrity|honesty|syllabus|"
+    r"welcome|getting started|safety)\b", re.I)
+
+
+def _row_field(row, key):
+    """A field off a `SyncedGrade` or off the payload dict it was built from.
+
+    The mapper is handed a plain dict and the rest of the file is handed the
+    stored row; a rule that has to hold in both places reads them the same
+    way rather than being written twice.
+    """
+    if isinstance(row, dict):
+        return row.get(key)
+    return getattr(row, key, None)
+
+
+def _looks_like_orientation_item(row):
+    """A gradebook row that is a formality rather than an assessment.
+
+    BIOL1103's "Lab Introduction Quiz" and "Lab Plagiarism Quiz" -- 23 and 22
+    points, no course weight -- were held to be "too big to leave out", and
+    the whole course's grade was withheld until the student filed two
+    orientation quizzes somewhere. Points are not weight: 23 points out of a
+    gradebook's 400 says nothing about what share of the course this is, and
+    reading it as a share is the same invention as reading a missing weight
+    as a small one.
+
+    **The precondition is what makes the word list safe.** It applies only
+    where the course states NO weight for the row and the name is not a major
+    assessment, so "Introduction to Thermodynamics Midterm" is a midterm and
+    a weighted intro quiz is still asked about. It can only ever stop Nexora
+    insisting; it never hides the row, never maps it and never decides for
+    the student, whose own answer outranks it as always.
+    """
+    if _lms_float(_row_field(row, "course_weight")):
+        return False
+    name = str(_row_field(row, "name") or "")
+    if _MAJOR_ASSESSMENT_RE.search(name):
+        return False
+    return bool(_ORIENTATION_ITEM_RE.search(name))
+
+
+def _item_must_be_placed(row):
     """Is "nothing fits" an acceptable last word about this grade item?
 
     Signals, any one of them enough, because the two failure modes are not
@@ -18121,11 +18599,19 @@ def _item_must_be_placed(row, points_total=None):
     not a light weight.** So where the LMS stated a weight of its own and
     Nexora could not turn it into a course weight, the student is asked.
 
-    `points_total` is the gradebook's own total of maximum points, passed by
-    callers that hold every row. Where it is known, an item's share of it is
-    a COMPUTED share of the course and not a guess -- the only honest reading
-    of weight available in a gradebook that never states a percentage.
+    **Points never make an item heavy.** An item's share of the gradebook's
+    total maximum points used to count here, as the only reading of size a
+    points-based gradebook offers. It is not a reading of size at all: a 23
+    point orientation quiz and a 23 point lab report are the same number and
+    nothing about the course says which is which. Bassem's, 2026-12-09, from
+    BIOL1103. Course weight, a name, or a weight the LMS stated and Nexora
+    could not convert -- and nothing else.
+
+    Asking is not blocking: see `_item_blocks_a_grade`, which is the stricter
+    question and the only one a withheld figure may be answered from.
     """
+    if _looks_like_orientation_item(row):
+        return False
     weight = _lms_float(getattr(row, "course_weight", None))
     if weight is not None:
         return (weight >= GRADE_ITEM_MUST_PLACE_WEIGHT
@@ -18134,35 +18620,26 @@ def _item_must_be_placed(row, points_total=None):
     if _MAJOR_ASSESSMENT_RE.search(str(getattr(row, "name", "") or "")):
         return True
     stated = _lms_float(getattr(row, "lms_weight", None))
-    if stated is not None and stated > 0:
-        return True
-    total = _lms_float(points_total)
-    own = _lms_float(getattr(row, "max_points", None))
-    if total and own and (own / float(total)) * 100.0 >= GRADE_ITEM_MUST_PLACE_WEIGHT:
-        return True
-    return False
+    return bool(stated is not None and stated > 0)
 
 
-def _gradebook_points_total(rows):
-    """The gradebook's own total of maximum points, or None.
+def _item_blocks_a_grade(row):
+    """May this item's being unplaced withhold the course's whole grade?
 
-    What a points-based gradebook has instead of percentages. It is NEVER a
-    grade and never reaches one -- `_derive_course_weights` still refuses to
-    invent a weight from it, for its own stated reasons. The one question it
-    answers is `_item_must_be_placed`'s: is this item big enough that the
-    student has to be asked where it goes?
+    **Only a weight stated in percent, at or above the threshold.** Asking
+    the student where a mark goes costs them a line; withholding the figure
+    costs them the feature, and the two must not be decided by one predicate.
+    `_item_must_be_placed` is deliberately generous -- an unknown weight is
+    not a light weight -- and that generosity is exactly what must not reach
+    this question: a weight Nexora could not derive is not evidence that the
+    course cannot be reported, it is the absence of evidence either way.
 
-    Bonus and excluded rows are out of the divisor, for `_check_total`'s
-    reason, and a display-only row has no maximum to add.
+    BIOL1103 again: two unweighted orientation quizzes, and no grade on the
+    page for any of it. **A zero-weight or unweighted item never blocks a
+    grade.** Bassem's, 2026-12-09.
     """
-    total = 0.0
-    for row in rows or []:
-        if getattr(row, "is_bonus", False) or getattr(row, "excluded", False):
-            continue
-        own = _lms_float(getattr(row, "max_points", None))
-        if own and own > 0:
-            total += float(own)
-    return total or None
+    weight = _lms_float(getattr(row, "course_weight", None))
+    return bool(weight is not None and weight >= GRADE_ITEM_MUST_PLACE_WEIGHT)
 
 
 def _reopen_model_decided_mappings(user_id, course):
@@ -18511,9 +18988,16 @@ def _map_grade_item(row, catalogue, tool_index):
         found = tool_index.get(str(row["tool_item_id"]))
         if found:
             task_uid, tool_title = found
+    # A formality the course states no weight for is not part of the scheme,
+    # and the NAME tiers are exactly what would make it one: "Lab Plagiarism
+    # Quiz" is a prefix of "Labs" on a token boundary, so a 100% orientation
+    # quiz was folding into the lab average and moving a real mark. The id
+    # tier still runs: an explicit tool link is the LMS saying so, which
+    # outranks a word rule. See `_looks_like_orientation_item`.
+    formality = _looks_like_orientation_item(row)
     for candidate, how in ((tool_title, "id"), (row.get("name"), "name"),
                            (row.get("category_name"), "category")):
-        if not candidate:
+        if not candidate or (formality and how != "id"):
             continue
         hit = _match_assessment(str(candidate), table)
         if hit:
@@ -18673,7 +19157,11 @@ def _remap_grade_items(user_id, course, write=False):
         was = str(row.mapped_to or "")
         mapped, how, task_uid = _map_grade_item(
             {"tool_item_id": row.tool_item_id, "name": row.name,
-             "category_name": row.category_name}, catalogue, tool_index)
+             "category_name": row.category_name,
+             # The orientation rule's precondition is a WEIGHT, so the row
+             # has to carry one here too or the re-map would reach a
+             # different answer from the sync it is re-deciding.
+             "course_weight": row.course_weight}, catalogue, tool_index)
         if not mapped:
             out["unmapped"] += 1
         if mapped == was:
@@ -19419,7 +19907,8 @@ def _suggestion_that_still_stands(row, source_text):
     suggested = str(row.suggested_to or "").strip()
     if not suggested:
         return ""
-    if (_component_is_buried_in_item(row.name, suggested)
+    if ((_component_is_buried_in_item(row.name, suggested)
+         or _looks_like_orientation_item(row))
             and not _outline_names_the_item(source_text, row.name,
                                             row.category_name)):
         return ""
@@ -19469,7 +19958,6 @@ def _synced_grade_panel(user_id, course):
             .order_by(SyncedGrade.category_name.asc(), SyncedGrade.name.asc()).all())
     catalogue, _analysis = _component_catalogue(user_id, course)
     disagreements, weight_meta = _grade_weight_disagreements(rows, catalogue)
-    points_total = _gradebook_points_total(rows)
     source_text = _outline_source_text_if(user_id, course,
                                           any(r.suggested_to for r in rows))
     zone = _user_zone(db.session.get(User, user_id))
@@ -19510,7 +19998,11 @@ def _synced_grade_panel(user_id, course):
             # An item a model declined that is too heavy, or too plainly an
             # exam, to leave at that. The question moves to the student
             # rather than being recorded as settled. See `_item_must_be_placed`.
-            "must_place": _item_must_be_placed(row, points_total),
+            "must_place": _item_must_be_placed(row),
+            # And the stricter question: a weight stated in percent, big
+            # enough that the course's figure is withheld until it has
+            # somewhere to go. Asking is not blocking.
+            "blocks_grade": _item_blocks_a_grade(row),
             "conflict": row.conflict or "",
             "is_bonus": bool(row.is_bonus),
             "excluded": bool(row.excluded),
@@ -20351,6 +20843,7 @@ def connect_brightspace():
         synced_courses=seen["courses"],
         sync_status=current_user.sync_status or "never",
         sync_message=current_user.sync_message or "Not synchronized yet.",
+        sync_trouble=_sync_trouble(current_user),
         brightspace_home=_known_brightspace_home(current_user.id),
         user=current_user,
     )
@@ -20561,10 +21054,15 @@ def grade_calculator():
         overview_term = course_terms[0] if course_terms else ""
     overview = _grades_overview(
         user_id, [c for c in courses if c["term_label"] == overview_term])
-    # Newest first within the term, by code, so the order is the student's own
-    # list rather than whichever row the query happened to yield -- the
-    # `_newest_offering_per_code` lesson one screen over.
-    overview.sort(key=lambda c: c["code"])
+    # Riskiest first, then by code -- the page's whole job is where every
+    # course stands, and the one in trouble cannot be third. Sorted HERE and
+    # not after `_grades_overview` returns, because a second sort downstream
+    # is how the first one came to be undone: the rank was already applied
+    # and this line put the alphabet back. By code within a rank, so a course
+    # keeps its place between visits (`_newest_offering_per_code`'s lesson
+    # one screen over), and a card with nothing to say sorts last.
+    overview.sort(key=lambda c: (_COURSE_STATUS_RANK.get(
+        (c.get("status") or {}).get("state"), 4), c["code"]))
 
     # The calculator converts a running total into a letter, so it needs the
     # student's own scale rather than a hardcoded one.
@@ -20903,6 +21401,12 @@ def _inject_contact():
             # comment at the top of app_base.html, and was why it could only
             # ever read one source. See `_last_sync_seen`.
             "sync_seen": _last_sync_seen(),
+            # And whether it has been FAILING, which the rail's "last synced"
+            # date cannot say: a sync that has not worked since Tuesday and
+            # one that is not due until tomorrow print the same line. Read
+            # here for `sync_seen`'s reason -- the rail is on every page.
+            "sync_trouble": (_sync_trouble(current_user)
+                             if current_user.is_authenticated else None),
             "extension_url": EXTENSION_URL,
             "extension_zip": EXTENSION_ZIP_AVAILABLE,
             # Minted here rather than per route for exactly the reason

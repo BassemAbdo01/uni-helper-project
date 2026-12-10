@@ -72,7 +72,14 @@ function reportLastSync(status) {
     if (summary.gradeConflicts) parts.push(`${summary.gradeConflicts} to check`);
     say(parts.join(' · ') + ' in Nexora', 'good');
   }
-  if (status.syncStatus?.connectionExpired) {
+  // The SERVER's sentence where there is one, because it knows how many
+  // times this has happened in a row and this popup does not. The second
+  // time the same thing fails, "sign in again" has already been tried --
+  // handing it over again is how an app tells somebody it is not listening.
+  const trouble = status.syncStatus?.trouble;
+  if (trouble && trouble.reason) {
+    say(`${trouble.reason} ${trouble.fix}`, 'bad');
+  } else if (status.syncStatus?.connectionExpired) {
     say('Your Brightspace session expired. Open Brightspace, sign in again, then sync.', 'bad');
   }
 }

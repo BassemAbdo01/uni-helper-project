@@ -692,3 +692,61 @@ def test_an_outline_nexora_cannot_read_is_not_permission(client, student,
         monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
     assert (applied, proposed) == (0, 1)
     assert row(student, uid).map_source == "unsure"
+
+
+# --------------------------------------------------------------------------
+# a formality the course states no weight for is not part of the scheme
+# --------------------------------------------------------------------------
+
+def test_an_orientation_quiz_is_not_filed_under_the_component_it_sounds_like():
+    """BIOL1103's "Lab Plagiarism Quiz" against an outline stating "Labs".
+
+    The name tiers place it: "lab" is a prefix of "labs" on a token boundary
+    and nothing is buried, so a 100% formality was folding into the lab
+    average and MOVING a mark. The id tier still runs, because an explicit
+    tool link is the LMS saying so rather than a word rule guessing.
+    """
+    catalogue, index = [{"name": "Labs"}, {"name": "Final Exam"}], {}
+    quiz = {"name": "Lab Plagiarism Quiz", "category_name": "Course Orientation",
+            "course_weight": None}
+    assert nexora._map_grade_item(quiz, catalogue, index)[0] == ""
+    # The same row once the course says how big it is: an ordinary lab item.
+    assert nexora._map_grade_item(dict(quiz, course_weight=4.0),
+                                  catalogue, index)[0] == "Labs"
+    # And an ordinary lab is untouched by any of it.
+    assert nexora._map_grade_item({"name": "Lab 3", "course_weight": None},
+                                  catalogue, index)[0] == "Labs"
+
+
+def test_a_model_may_not_overturn_the_formality_rule_either(client, student,
+                                                            monkeypatch):
+    """`_component_is_buried_in_item`'s rule, same shape: the string tiers
+    refused this on a stated rule, so a model saying otherwise is overturning
+    it rather than adding evidence. Only the outline naming the item may."""
+    policy(student, scheme=[{"name": "Quizzes", "weight": 100, "category": "quiz"}],
+           outline="Grading scheme. Quizzes 100%.")
+    uid = item(student, "Academic Integrity Quiz", course_weight=None)
+
+    applied, proposed, asked = propose(
+        monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
+    assert (applied, proposed, asked) == (0, 0, 1)
+    settled = row(student, uid)
+    assert settled.mapped_to == ""
+    assert settled.suggested_to == ""
+    # Asked once, and recorded, so the question is not put to a model again.
+    assert settled.map_source in ("nofit", "unplaced")
+
+
+def test_an_outline_that_names_it_is_still_the_way_in(client, student, monkeypatch):
+    """The formality rule is a default, not a verdict. A course whose outline
+    really does count its integrity quiz says so in its own words, and that
+    is the one thing allowed to overturn a word rule."""
+    policy(student, scheme=[{"name": "Quizzes", "weight": 100, "category": "quiz"}],
+           outline="Grading scheme. The academic integrity quiz is part of the "
+                   "Quizzes component, worth 100%.")
+    uid = item(student, "Academic Integrity Quiz", course_weight=None)
+
+    applied, _proposed, _asked = propose(
+        monkeypatch, student, {"map": [{"item": 1, "component": 1, "sure": True}]})
+    assert applied == 1
+    assert row(student, uid).mapped_to == "Quizzes"

@@ -107,6 +107,16 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
           {% if sync_status != 'never' %}<span>{{ sync_message }}</span>{% endif %}
           {% if synced_courses %}<span>{{ synced_courses }} course{{ '' if synced_courses == 1 else 's' }} imported.</span>{% endif %}
           <span>Last successful sync: {{ last_sync_text }}</span>
+          {# Said from the SECOND failure in a row, never the first: a sync
+             that fails once and works on the retry is ordinary, and an alarm
+             on every one of those teaches a student to ignore the one that
+             matters. Both sentences are the server's (`_sync_trouble`), so
+             the wording can be corrected on a deploy rather than waiting on
+             a Web Store review -- which is exactly the situation in which
+             waiting is worst. #}
+          {% if sync_trouble and sync_trouble.show %}
+            <span class="trouble"><b>{{ sync_trouble.reason }}</b> {{ sync_trouble.fix }}</span>
+          {% endif %}
         </div>
       </div>
     </div>

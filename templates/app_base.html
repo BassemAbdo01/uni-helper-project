@@ -48,6 +48,15 @@
           <span class="lbl off"><i></i>Not synced</span>
           <p>Nexora has no course data yet.</p>
         {% endif %}
+        {# A sync that has not worked since Tuesday and one that is not due
+           until tomorrow print the same "last synced" line above, so the
+           rail could never say that syncing was BROKEN. Shown from the
+           second failure in a row and never the first (`_sync_trouble`):
+           one retry failing is ordinary, and an alarm on every one of those
+           teaches a student to ignore the one that matters. #}
+        {% if sync_trouble and sync_trouble.show %}
+          <p class="trouble"><b>{{ sync_trouble.reason }}</b> {{ sync_trouble.fix }}</p>
+        {% endif %}
         <a href="{{ url_for('connect_brightspace') }}">Manage sync &rarr;</a>
       </div>
       <a class="me" href="{{ url_for('profile') }}">

@@ -51,6 +51,15 @@ PASSWORD = "correct-horse-battery"
 COURSE = sysc.COURSE
 
 
+def _template(name):
+    """A template's source. The wording of a button is a rule about what a
+    student is promised, so it is pinned where it is written."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "templates", name)
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
 def _signup(client, nexora, slug):
     email = "conflict+%s@carleton.ca" % slug
     client.post("/signup", data={"name": "Case", "email": email,
@@ -420,3 +429,33 @@ def test_which_model_read_the_outline_is_not_an_ambiguity():
     # The operator half survives: the log line and the confidence cap.
     assert "GEMINI_REASONING_MODEL" in source
     assert "a smaller model than usual read it" in source
+
+
+# --------------------------------------------------------------------------
+# the label is the thing itself
+# --------------------------------------------------------------------------
+
+def test_the_buttons_say_what_pressing_them_does():
+    """"Review" and "Place them" are Nexora's words for its own bookkeeping.
+    The label says what the student is about to do and how much of it there
+    is, so they know what it costs before they press it. Bassem's,
+    2026-12-09."""
+    body = _template("course_workspace.html")
+    assert "See the ${rows.length} differences" in body
+    assert "Choose where ${rows.length} marks go" in body
+    # And nothing left offering the old words, including the markup the
+    # painter has not reached yet on first paint.
+    assert ">Review</button>" not in body
+    assert ">Place them</button>" not in body
+
+
+def test_the_fix_offered_is_the_fix():
+    """Where the figure is withheld because marks have nowhere to go,
+    re-reading the outline is not what is wrong with it: a student who
+    presses it gets the same screen back. The server says WHY (`reason`),
+    and the button follows that."""
+    body = _template("course_workspace.html")
+    i = body.index("const why=((d&&d.scheme_incomplete)||{}).reason")
+    window = body[i:i + 400]
+    assert "Choose where they go" in window
+    assert "Read my outline again" in window

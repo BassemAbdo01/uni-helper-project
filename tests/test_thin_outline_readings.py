@@ -230,8 +230,10 @@ def test_a_heavy_mark_with_nowhere_to_go_stops_the_figure():
     """The second reason, and the one ELEC2607A would hit even if its labs
     were worth 100: marks arrived, a model looked, nothing fitted, and they
     are too big to leave out of a grade."""
-    uncovered = [{"name": "Final Exam", "must_place": True, "unasked": False},
-                 {"name": "Welcome quiz", "must_place": False, "unasked": False}]
+    uncovered = [{"name": "Final Exam", "must_place": True,
+                  "blocks_grade": True, "unasked": False},
+                 {"name": "Welcome quiz", "must_place": False,
+                  "blocks_grade": False, "unasked": False}]
     thin = nexora._scheme_looks_incomplete(WHOLE, None, uncovered)
     assert thin and thin["reason"] == "unplaced"
     assert thin["items"] == ["Final Exam"]
@@ -242,7 +244,20 @@ def test_an_item_nobody_has_been_asked_about_yet_is_not_a_reason():
     """`unasked` means the question has not been put to anything yet. A row
     waiting its turn is not evidence the outline is missing a component, and
     treating it as one would blank the grade on every first sync."""
-    uncovered = [{"name": "Final Exam", "must_place": True, "unasked": True}]
+    uncovered = [{"name": "Final Exam", "must_place": True,
+                  "blocks_grade": True, "unasked": True}]
+    assert nexora._scheme_looks_incomplete(WHOLE, None, uncovered) is None
+
+
+def test_a_mark_worth_asking_about_is_not_a_mark_worth_withholding_a_grade():
+    """BIOL1103: two orientation quizzes a model declined, with no course
+    weight between them, took the whole course's figure off the page. The
+    student is still asked where they go -- that is `must_place`, and it
+    costs them a line. Withholding the grade needs the stricter fact."""
+    uncovered = [{"name": "Lab Introduction Quiz", "must_place": True,
+                  "blocks_grade": False, "unasked": False},
+                 {"name": "Lab Plagiarism Quiz", "must_place": True,
+                  "blocks_grade": False, "unasked": False}]
     assert nexora._scheme_looks_incomplete(WHOLE, None, uncovered) is None
 
 
@@ -323,27 +338,57 @@ def test_a_derived_course_weight_still_decides_where_there_is_one():
                                                lms_weight=8.333))
 
 
-def test_a_share_of_the_gradebooks_own_points_counts():
-    """A points-based gradebook states nothing in percent, so the only honest
-    reading of how big an item is is its share of the total points. Computed,
-    never guessed -- and it still never reaches a grade."""
-    rows = [Row("Participation", max_points=3.0),
-            Row("Report", max_points=97.0)]
-    total = nexora._gradebook_points_total(rows)
-    assert total == 100.0
-    assert nexora._item_must_be_placed(rows[1], total)
-    # 3 points of 100 is 3% of the course, which is what `nofit` is for.
-    assert not nexora._item_must_be_placed(rows[0], total)
+def test_points_out_of_n_never_make_an_item_heavy():
+    """BIOL1103, and Bassem's decision of 2026-12-09. An item's share of the
+    gradebook's total points used to count as a reading of its size. It is
+    not one: 23 points is 23 points, and nothing about a 23-point orientation
+    quiz and a 23-point lab report says which is which. Only a weight stated
+    in percent, a name that can only be a whole-course assessment, or a
+    weight the LMS stated and Nexora could not convert."""
+    assert not nexora._item_must_be_placed(Row("Report", max_points=97.0))
+    assert not nexora._item_must_be_placed(Row("Participation", max_points=3.0))
+    # The same row, once the course says how big it is.
+    assert nexora._item_must_be_placed(Row("Report", course_weight=40.0,
+                                           max_points=97.0))
 
 
-def test_bonus_and_excluded_rows_are_not_in_the_divisor():
-    """`_check_total`'s rule: a bonus is additive, so it is not part of the
-    share anything is divided into."""
-    rows = [Row("Report", max_points=50.0),
-            Row("Bonus survey", max_points=50.0, is_bonus=True),
-            Row("Dropped thing", max_points=200.0, excluded=True)]
-    assert nexora._gradebook_points_total(rows) == 50.0
-    assert nexora._gradebook_points_total([]) is None
+def test_an_unweighted_orientation_quiz_never_blocks_a_grade():
+    """BIOL1103 in production: "Lab Introduction Quiz" and "Lab Plagiarism
+    Quiz", 23 and 22 points and no course weight, were held to be too big to
+    leave out, and the whole course's grade was withheld until the student
+    filed two formalities somewhere."""
+    quizzes = [Row("Lab Introduction Quiz", max_points=23.0),
+               Row("Lab Plagiarism Quiz", max_points=22.0)]
+    for row in quizzes:
+        assert nexora._looks_like_orientation_item(row)
+        assert not nexora._item_must_be_placed(row)
+        assert not nexora._item_blocks_a_grade(row)
+
+
+def test_the_orientation_rule_is_a_precondition_not_a_word_list():
+    """`_looks_non_academic`'s shape. The words are trusted only where the
+    course states no weight for the row and the name is not an assessment --
+    so a midterm on introductory material is a midterm, and a quiz the
+    course really does weight is still asked about."""
+    assert not nexora._looks_like_orientation_item(
+        Row("Introduction to Thermodynamics Midterm"))
+    assert not nexora._looks_like_orientation_item(
+        Row("Academic Integrity Quiz", course_weight=10.0))
+    assert nexora._item_must_be_placed(Row("Academic Integrity Quiz",
+                                           course_weight=10.0))
+
+
+def test_asking_and_blocking_are_two_questions():
+    """ECOR1034B's rule and BIOL1103's rule are both kept by splitting the
+    predicate: an unknown weight is not a light weight, which is why the
+    student is ASKED -- and it is not evidence the course cannot be
+    reported, which is why the figure is not withheld."""
+    row = Row("Sept 21 Class Activity", course_weight=None, lms_weight=10.0)
+    assert nexora._item_must_be_placed(row)
+    assert not nexora._item_blocks_a_grade(row)
+    heavy = Row("Final Exam", course_weight=50.0)
+    assert nexora._item_must_be_placed(heavy)
+    assert nexora._item_blocks_a_grade(heavy)
 
 
 # ----------------------------------------------------- the re-read script

@@ -308,7 +308,9 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 .termpick{flex:none;width:auto;max-width:14em;font:inherit;font-size:13px;color:var(--fg-2);
   background:var(--surface-2);border:1px solid var(--line-2);border-radius:8px;padding:6px 9px}
 #overview > header > div{min-width:0}
-.overview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+/* 240px, not 190: the card carries a reason and a next step now, and a
+   sentence in a 190px column renders two words a line. */
+.overview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
 /* Small, because the card's own number is what the eye should land on -- but
    in the danger hue, so a scheme that does not total 100% never looks like
    an ordinary card. The full sentence is the element's title. */
@@ -331,8 +333,17 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 .ovchip{justify-self:start;font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;
   text-transform:uppercase;padding:3px 8px;border-radius:999px;
   border:1px solid var(--line-2);color:var(--fg-3)}
-.ovchip.pass{border-color:rgba(127,176,138,.5);color:#7FB08A}
-.ovchip.fail{border-color:rgba(201,112,92,.5);color:#C9705C}
+.ovchip.pass,.ovchip.on_track{border-color:rgba(127,176,138,.5);color:#7FB08A}
+.ovchip.fail,.ovchip.off_track{border-color:rgba(201,112,92,.5);color:#C9705C}
+/* At risk is amber and not red: nothing has failed, and a red card on a
+   course a student can still pass is a claim Nexora cannot make. Waiting is
+   the neutral default -- it is the absence of an answer, not a warning. */
+.ovchip.at_risk{border-color:rgba(239,197,132,.5);color:var(--amber)}
+/* The reason, then the one thing to do about it. Both small: the figure is
+   still what the eye should land on, and these answer the question it
+   raises. */
+.ovwhy{font-size:12px;line-height:1.45;color:var(--fg-2)}
+.ovnext{font-size:12px;line-height:1.45;color:var(--fg-3)}
 </style>
 {% endblock %}
 
@@ -713,6 +724,7 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     const note = window.NexoraStanding.standingNote(d);
     const figure = document.createElement('div');
     figure.className = 'ovfigure';
+    const verdict = item.status || null;
     /* `headlineHtml` is the one place allowed to emit markup here: it escapes
        the letter itself and the only tag it writes is the <small> on "so
        far", which is what keeps the running standing from reading like a
@@ -720,13 +732,33 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     figure.innerHTML = window.NexoraStanding.headlineHtml(d, note);
     const status = d.official_status || 'INCOMPLETE';
     const chip = document.createElement('span');
-    chip.className = `ovchip ${status.toLowerCase()}`;
-    chip.textContent = status;
+    /* Where the course is HEADING, in place of INCOMPLETE -- which says only
+       that term is not over and is true of every course on the page. PASS
+       and FAIL stay as they are: a decided course is not heading anywhere,
+       and two status words on one card read as two different questions. */
+    const heading = status === 'INCOMPLETE' && verdict && verdict.label;
+    chip.className = `ovchip ${heading ? verdict.state : status.toLowerCase()}`;
+    chip.textContent = heading ? verdict.label : status;
     /* FAIL is a real answer and the card has to be able to say it -- the
        dashboard card's rule. The rule's own sentence is the title, because a
        card that can only print numbers would have to round a failure to one. */
     if (status === 'FAIL' && item.failed_rule) chip.title = item.failed_rule;
     card.append(figure, chip);
+    /* The reason and one next step, because a verdict with neither is a
+       label a student can do nothing with. Both sentences are the server's:
+       they are claims about arithmetic, and the page does none. */
+    if (verdict && verdict.reason) {
+      const why = document.createElement('div');
+      why.className = 'ovwhy';
+      why.textContent = verdict.reason;
+      card.appendChild(why);
+      if (verdict.next) {
+        const next = document.createElement('div');
+        next.className = 'ovnext';
+        next.textContent = verdict.next;
+        card.appendChild(next);
+      }
+    }
     /* A card is ~190px, so the sentence cannot fit on it -- but a figure
        computed over a scheme that does not add up must not sit here looking
        like every other card. The marker says there is something wrong and

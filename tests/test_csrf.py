@@ -45,6 +45,12 @@ SAFE = {"GET", "HEAD", "OPTIONS", "TRACE"}
 EXEMPT_BEARER = {
     "sync_courses", "sync_course_content", "sync_grades",
     "sync_course_file", "process_course_content_file", "canvas_ingest",
+    # The extension reporting a sync that never reached any other endpoint.
+    # Same bearer token as the six above, and the same reason: it is called
+    # from a worker with no cookie. It writes a failure COUNT on the account
+    # and nothing a forged call could use -- the worst a cross-site caller
+    # could do is tell a student their syncing is broken.
+    "sync_failed",
 }
 EXEMPT_OTHER = {
     "reminders_dispatch",        # external cron, REMINDER_DISPATCH_TOKEN, no session

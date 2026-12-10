@@ -315,10 +315,21 @@ argument** — a name that matches outright is never reinterpreted.
   category-relative and the category states no weight, so
   `_derive_course_weights` rightly invents nothing; reading the absence as
   small is the same guess in the other direction. A stated `lms_weight` with
-  no derivable course weight ⇒ ask the student. `_gradebook_points_total`
-  gives a points gradebook a computed share (≥ the same threshold); **it never
-  reaches a grade**, and a fixture that states no size gets whatever it
-  implies.
+  no derivable course weight ⇒ ask the student.
+- **Asking and withholding are two questions.** `_item_must_be_placed` decides
+  whether to ASK; **`_item_blocks_a_grade` decides whether to withhold the
+  figure, and reads COURSE weight only** (≥ the same threshold). **Points out
+  of N never make an item heavy** — `_gradebook_points_total` is gone; a weight
+  is never a max score, in this direction too. BIOL1103.
+- **An orientation quiz is not part of the scheme**
+  (`_looks_like_orientation_item`): no course weight **and** a name saying
+  intro/orientation/plagiarism/integrity/syllabus/welcome/safety **and** not
+  `_MAJOR_ASSESSMENT_RE`. Never must-place, never blocking, and **not matched
+  by name or category either** — "Lab Plagiarism Quiz" is a prefix of "Labs"
+  and was averaged into it. The id tier still runs; the model-apply path and
+  `_suggestion_that_still_stands` refuse it as they refuse a buried name, and
+  `_outline_names_the_item` is still the one way in. No `map_source` is
+  forged: that value means the student decided.
 - **A component's name BURIED inside an item's is not that item's component**
   (`_component_is_buried_in_item`) — a word in front *and* behind changes the
   assessment, `_stems_match` refuses it, and a model saying otherwise is
@@ -773,6 +784,16 @@ see the result.
 - **A feed that cannot succeed must back off.** `User.last_sync_attempt` is the
   last TRY, stamped and committed *before* the attempt; `last_sync` still means
   success. Compare with `datetime.utcnow()`.
+- **A sync that fails twice in a row says something DIFFERENT the second
+  time** — "sign in again" has by then been tried. `sync_fail_count`/
+  `sync_fail_code`/`sync_fail_at`, `_SYNC_TROUBLE` + `_SYNC_TROUBLE_AGAIN`
+  (two sentences each: what happened, one thing to do), `_sync_trouble` the
+  one definition. **A different code resets the run**, only a success clears
+  it, and **nothing is said on the first failure**. Shown in the rail on every
+  page (context processor, `sync_seen`'s reason) in amber, never red.
+- **The extension classifies, the server writes the sentence** — `troubleCode`
+  maps the failure, `POST /api/sync/failed` (bearer) answers with what to say,
+  so the wording is fixed on a deploy and not on a store review.
 - **The dashboard never waits for the university.** `home()` computes
   `sync_due`; the page asks `POST /api/sync/auto` after painting. **The flag
   decides whether to ASK; the endpoint decides whether to DO.** POST, so a
@@ -917,6 +938,25 @@ see the result.
 - It opens on the current term; opening an older course does not flip the term
   under it (an explicit `?term=` wins); a term that is not theirs falls back
   rather than emptying; `is_hidden` is excluded.
+- **Every course says where it stands, with the reason and one next step**
+  (`_course_status`, `_course_verdict`, `_COURSE_STATUS_RANK`): off_track (a
+  rule has FAILED, or `course_high` is under the pass mark), at_risk (what is
+  left must average more than what is achieved), on_track, unknown. Every one
+  is `_rule_verdict`'s own vocabulary — **no invented margin**, and
+  exactly-reachable is not off track. `completed_weight`, not the standing,
+  decides "nothing marked". A thin reading (`scheme_incomplete`) gets **no
+  verdict at all**.
+- **A verdict never rests on a mark the LMS has not posted**
+  (`_posted_result_for_status` blanks every `provisional_component` through
+  `_hypothetical_rows`), **and the card must then say why it differs from its
+  own figure** — two true numbers and no explanation is the bug.
+- **A next step has to be something to DO**: the overall minimum is never one
+  (the figure already states the pass mark) and neither is a message with no
+  digit in it. `_evaluate_pass_rules` carries each rule's `type` through so
+  that is decided structurally, not off the wording.
+- **Riskiest first, and the route sorts on the same key** (code as tie-break):
+  its own `sort(key=code)` silently undid the ranking. The DASHBOARD grid is
+  deliberately NOT reordered.
 - **ONE compact Grades layout for a course, and it is the workspace tab.**
   `/grade-calculator?course=X` **redirects** to `/course/X?tab=grades` — the
   overview is this page's job, a single course is not, and the calculator's
@@ -948,6 +988,12 @@ see the result.
   disagreement** — `#markConflicts` renders the server's `conflicts` projection
   and says nothing was changed. The synced panel is gone once there is an
   outline, so this is the only place it appears.
+- **A button says what pressing it does, and how much**: "See the 3
+  differences", "Choose where 4 marks go" — never "Review" or "Place them".
+- **The fix offered is the fix for THAT reason.** `paintReread` takes its
+  button from `scheme_incomplete.reason`: `unplaced` offers "Choose where they
+  go" and opens that list; only a real outline problem offers "Read my outline
+  again", which deletes every typed mark for the course.
 - **Every Grades screen carries the trust strip**: the permanent line under the
   grade (never dismissible), the first-visit notice, and Report a mistake.
   `templates/_gradestrust.html` + `static/nexora-trust.{js,css}`, included by
