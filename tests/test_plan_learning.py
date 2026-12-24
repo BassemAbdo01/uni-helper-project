@@ -21,6 +21,25 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 PASSWORD = "correct-horse-battery"
+
+
+def student_today(user_id):
+    """The STUDENT's today, which is the clock the planner measures on.
+
+    `date.today()` is the SERVER's, and `_today_for_request()` outside a
+    request falls back to it. The planner measures on `_student_today`, the
+    account's own zone -- UTC for one that has not set another. On a machine
+    whose local clock is ahead of UTC those are different days every
+    evening, so a block dated `date.today() - 1` was still TODAY for the
+    student, `_close_off_yesterday` rightly left it alone, and these cases
+    went red every night after 22:00 local and came back by themselves in
+    the morning. CLAUDE.md's rule, demonstrated.
+    """
+    import app as nexora
+    with nexora.app.app_context():
+        return nexora._student_today(nexora.db.session.get(nexora.User, user_id))
+
+
 TODAY = date.today()
 
 
@@ -171,12 +190,15 @@ def test_the_page_asks_how_long_it_took(student, client):
 
 def miss_yesterday(user_id):
     import app as nexora
+    # The day before the STUDENT's today, which is what `_close_off_yesterday`
+    # compares against. See `student_today`.
+    yesterday = student_today(user_id) - timedelta(days=1)
     with nexora.app.app_context():
         for start, end, course, title in ((10 * 60, 11 * 60, "SYSC2100", "Lab 7"),
                                           (13 * 60, 14 * 60 + 30, "BIOL1103", "Quiz 3")):
             nexora.db.session.add(nexora.StudySession(
                 id=uuid4().hex, user_id=user_id, item_kind="lab",
-                on_date=(TODAY - timedelta(days=1)).isoformat(),
+                on_date=yesterday.isoformat(),
                 start_min=start, end_min=end, course_full=course,
                 title=title, state="planned"))
         nexora.db.session.commit()
@@ -207,7 +229,8 @@ def test_missed_blocks_stop_lingering_as_planned(student, client):
     with nexora.app.app_context():
         ghosts = nexora.StudySession.query.filter_by(
             user_id=student, state="planned").filter(
-            nexora.StudySession.on_date < TODAY.isoformat()).count()
+            nexora.StudySession.on_date < nexora._student_today(
+                nexora.db.session.get(nexora.User, student)).isoformat()).count()
         assert ghosts == 0
         assert nexora.StudySession.query.filter_by(
             user_id=student, state="missed").count() == 2

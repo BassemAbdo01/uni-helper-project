@@ -13,7 +13,7 @@ the work in the LMS when the LMS gave a link.
 """
 import os
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -22,6 +22,21 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import app as nexora  # noqa: E402
 
 ORIGIN = "https://learn.school.ca"
+
+
+def published_now():
+    """A publish stamp that is today for the STUDENT, and already past.
+
+    `date.today()` is the server's day and `_recent_updates` measures on the
+    student's (`_student_today`, their own zone -- UTC for an account that
+    has not set one). On a machine whose local clock is ahead of UTC those
+    are different days every evening, and `date.today() + "T15:00:00Z"` is
+    then a row dated TOMORROW, which the panel rightly refuses to call
+    recent -- so these cases went red every night after 22:00 local and came
+    back on their own in the morning. CLAUDE.md's rule, demonstrated: a
+    fixture dated off the wrong clock is a test with a timer on it.
+    """
+    return (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @pytest.fixture()
@@ -59,7 +74,7 @@ def test_an_old_announcement_imported_today_does_not_lead_the_panel(client, sync
 
 def test_an_update_links_to_the_page_brightspace_gave(client, synced):
     push(client, synced, "SYSC2310", [{"content_type": "announcement", "title": "Lab 2 moved to Thursday",
-                                       "source_uid": "new", "published_at": f"{date.today().isoformat()}T15:00:00Z",
+                                       "source_uid": "new", "published_at": published_now(),
                                        "source_url": f"{ORIGIN}/d2l/lms/news/main.d2l?ou=2"}])
     body = client.get("/dashboard").get_data(as_text=True)
     assert f'class="upd" href="{ORIGIN}/d2l/lms/news/main.d2l?ou=2"' in body
@@ -67,7 +82,7 @@ def test_an_update_links_to_the_page_brightspace_gave(client, synced):
 
 def test_a_javascript_link_on_an_update_is_not_rendered(client, synced):
     push(client, synced, "SYSC2310", [{"content_type": "announcement", "title": "Evil notice",
-                                       "source_uid": "evil", "published_at": f"{date.today().isoformat()}T15:00:00Z",
+                                       "source_uid": "evil", "published_at": published_now(),
                                        "source_url": "javascript:alert(1)"}])
     body = client.get("/dashboard").get_data(as_text=True)
     assert "Evil notice" in body and "javascript:" not in body
@@ -77,7 +92,7 @@ def test_a_due_date_is_not_an_update(client, synced):
     """An assignment's published_at is its due date in the extension; a
     deadline belongs to the deadline lists, not to "what Brightspace said"."""
     push(client, synced, "SYSC2310", [{"content_type": "assignment", "title": "Lab 3 report",
-                                       "source_uid": "a3", "published_at": f"{date.today().isoformat()}T15:00:00Z",
+                                       "source_uid": "a3", "published_at": published_now(),
                                        "due_at": f"{(date.today() + timedelta(days=3)).isoformat()}T03:59:00Z"}])
     assert not nexora._recent_updates(_user(client), limit=4)
 
