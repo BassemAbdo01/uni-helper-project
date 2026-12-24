@@ -333,7 +333,9 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
 .ovchip{justify-self:start;font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;
   text-transform:uppercase;padding:3px 8px;border-radius:999px;
   border:1px solid var(--line-2);color:var(--fg-3)}
-.ovchip.pass,.ovchip.on_track{border-color:rgba(127,176,138,.5);color:#7FB08A}
+/* `passed` beside `pass`: the chip prints the engine's own PASS for a
+   decided course, but the verdict state reaches this class list too. */
+.ovchip.pass,.ovchip.passed,.ovchip.on_track{border-color:rgba(127,176,138,.5);color:#7FB08A}
 .ovchip.fail,.ovchip.off_track{border-color:rgba(201,112,92,.5);color:#C9705C}
 /* At risk is amber and not red: nothing has failed, and a red card on a
    course a student can still pass is a claim Nexora cannot make. Waiting is
@@ -926,6 +928,19 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
                               {className: 'why why-warn', textContent: previewWarn})]
         : [why]));
       $('passRules').replaceChildren();
+      // A reading with a name Nexora cannot say is one the server will
+      // refuse to confirm (409, `needs_reread`), and this screen used to
+      // offer the button anyway and hand back the error. The gate is on the
+      // server's own preview now, so no page has to remember it.
+      if (res.status === 409 && preview && preview.needs_reread) {
+        const stop = document.createElement('p');
+        stop.className = 'why why-warn';
+        stop.textContent = preview.reread_sentence
+          + ' Open this course and read the outline again — confirming cannot'
+          + ' fix a component Nexora could not name.';
+        $('official').append(stop);
+        return;
+      }
       if (res.status === 409) {
         // One tap on something they can SEE. "Check the components below
         // against your outline first" is an instruction to audit a list, and

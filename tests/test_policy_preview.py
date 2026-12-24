@@ -139,7 +139,13 @@ def test_the_card_carries_only_what_the_shared_renderer_reads(student):
     with nexora.app.app_context():
         card = nexora._policy_preview(student, COURSE)
     assert card is not None
-    assert set(card) == set(nexora._STANDING_FIELDS) | {"best_option", "options"}
+    # `needs_reread`/`reread_sentence` are not display fields and are not a
+    # second opinion about the figure: they are what `/outline/confirm` will
+    # REFUSE, carried here so no page has to remember the gate for itself.
+    # See `_policy_preview`.
+    assert set(card) == (set(nexora._STANDING_FIELDS)
+                         | {"best_option", "options",
+                            "needs_reread", "reread_sentence"})
 
 
 def test_nothing_marked_previews_without_inventing_a_figure(student):

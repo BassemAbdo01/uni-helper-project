@@ -135,6 +135,16 @@ def test_a_course_with_no_outline_claims_no_calculation(client):
     useful thing to tell us."""
     import app as nexora
     signup(client, "trust-bare@carleton.ca")
+    # A course that EXISTS and has no outline. It used to be a code nobody
+    # was enrolled in, which is a 404 now: a workspace for a course the
+    # account holds nothing under is a claim that the course exists.
+    with nexora.app.app_context():
+        user_id = nexora.User.query.filter_by(
+            email="trust-bare@carleton.ca").first().id
+        nexora.db.session.add(nexora.SyncedCourse(
+            id=uuid4().hex, user_id=user_id, source_uid="bare:1",
+            course_code="NOPE1001A", course_name="A course with no outline"))
+        nexora.db.session.commit()
     body = client.get("/course/NOPE1001A?tab=grades").get_data(as_text=True)
     assert "Calculated by Nexora" not in body
     assert "Report a mistake" in body

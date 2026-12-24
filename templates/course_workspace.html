@@ -684,10 +684,16 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
               {# A name Nexora could not read BLOCKS confirming (409,
                  `needs_reread`). Saying so here, with the way out, beats a
                  one-tap button that answers with an alert. #}
+              {# The sentence itself is NOT repeated here. An unreadable name
+                 always makes the reading too thin to report, so
+                 `previewLine` has already printed the server's sentence a
+                 few lines above, in place of the figure -- and printing it
+                 again three lines down, in a second voice, is one fact
+                 said twice. This block is what FOLLOWS from it and the way
+                 out. Bassem's, 2026-12-24: "the warning prints twice". #}
               {% if unreadable_components %}
               <div class="pp-amb pp-amb-stop">
                 <b>This reading needs another pass before it can be confirmed</b>
-                <ul><li>{{ unreadable_names_sentence }}</li></ul>
                 <button class="action" type="button" id="ppRereadBtn">Read the outline again</button>
               </div>
               {% endif %}
@@ -700,8 +706,16 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
                    for a low-confidence reading, which meant the primary
                    action on a new account's first screen was dead until a
                    checkbox nobody reads was ticked -- and the warning is
-                   stated in the preview above instead, where it is read. #}
+                   stated in the preview above instead, where it is read.
+
+                   It is GONE, though, where the server will refuse it. A
+                   button that is offered and then answers with an error has
+                   told the student twice that Nexora is not working: once by
+                   failing, and once by having asked. The stop block above
+                   carries the only action there is. #}
+                {% if not unreadable_components %}
                 <button class="action" id="confirmOutlinePolicy" type="button">Looks right</button>
+                {% endif %}
                 <button class="action-ghost" id="toggleEditPolicy" type="button">Something's wrong</button>
               </div>
               <div id="editPolicyPanel" hidden>
@@ -920,7 +934,11 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
                definition on the server (`_ambiguity_lines`), because two
                templates formatting one list differently is how the same fact
                comes to read as two. #}
-            {% if policy_ambiguities %}<div class="policy-review-group"><h5>What the outline did not settle</h5><ul class="ambiguity-list">{% for line in policy_ambiguities %}<li>{{ line }}</li>{% endfor %}</ul></div>{% endif %}
+            {# The FULL list here, the unreadable-name sentence included: this
+               section is the record of everything the reading could not
+               settle. The card above drops that one line because it prints
+               it as its own block with the way out beside it. #}
+            {% if detail_ambiguities %}<div class="policy-review-group"><h5>What the outline did not settle</h5><ul class="ambiguity-list">{% for line in detail_ambiguities %}<li>{{ line }}</li>{% endfor %}</ul></div>{% endif %}
 
           </section>
           {% endif %}
@@ -1309,6 +1327,14 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
      separate: collapsing them into "you need X" would print a figure for
      the two cases that do not have one. */
   function needSentence(d){
+    /* **A requirement that has already been met is not a requirement.**
+       SYSC2310 printed "PASS 90.00%" and "You need 27% on the final exam"
+       in the same panel: the engine still answers what a final would have
+       to be worth, and on a course that is OVER that answer is about a
+       past the student cannot act on. Once there is an official grade
+       there is nothing left to need. Bassem's, 2026-12-24, from
+       production. */
+    if(d.official_grade!==null&&d.official_grade!==undefined)return '';
     const req=(d.mode==='multiple_options')
       ? (d.best_required_final ? d.best_required_final.required_final : null)
       : d.required_final;
@@ -1402,9 +1428,12 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
     /* The whole line, not its sentence: "Nothing left to calculate" is a
        claim about a course, and every wording of it reads as one next to
        "for a pass (50%)". A target picker for a grade Nexora is not
-       reporting has nothing to pick. */
+       reporting has nothing to pick -- and neither has one for a course
+       that is already decided, which is why a final result hides the line
+       as completely as a thin reading does. */
+    const done=!!(d&&d.official_grade!==null&&d.official_grade!==undefined);
     const need=document.getElementById('needLine');
-    if(need)need.hidden=thin;
+    if(need)need.hidden=thin||done;
   }
   /* A scheme that does not add up makes the figure above it wrong, so the
      warning sits INSIDE the status panel rather than in the review chips
@@ -1518,8 +1547,12 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
      a 50% final exam outside a grade with nobody told. */
   function paintUnplaced(data){
     const box=document.getElementById('markUnplaced');if(!box)return;
+    /* `formality` is the server saying nothing about the grade turns on this
+       row -- a pre-course quiz the COURSE prices at 0%, an orientation quiz.
+       Asking where it goes asks for a decision that cannot have a
+       consequence, and the student still sees the mark in the list below. */
     const rows=(data.items||[]).filter(x=>!x.mapped_to&&!x.display_only
-      &&x.map_source!=='skip'&&x.map_source!=='student');
+      &&!x.formality&&x.map_source!=='skip'&&x.map_source!=='student');
     if(!rows.length)return;
     /* Lead with the ones that cannot be left: a 50% final and an orientation
        quiz are not the same row, and the sentence says which kind this is. */
@@ -1576,7 +1609,16 @@ a.update:hover{border-color:var(--amber,#E8A94A)}
   function paintRules(d){const el=document.getElementById('passRulesLive');if(!el)return;
     el.innerHTML=`<div class="pass-rules-live">${(d.pass_rules||[]).map(ruleHtml).join('')}${(d.letter_rule_results||[]).map(x=>`<div class="rule-live ${x.passed===true?'ok':x.passed===false?'bad':''}"><strong>${x.scope==='prerequisite'?'Prerequisite eligibility':'Letter-grade rule'}: ${esc(x.message)}</strong><span>${x.needs_scale?'Set your grading scale in Settings':`${x.actual_letter||'—'} · requires ${x.required_letter}${x.required_numeric!==null?` (${x.required_numeric}%+)`:''}`}</span></div>`).join('')}</div>`}
 
-  function unconfirmedNote(err){const outcome=document.getElementById('gradeOutcome');if(!outcome)return;if(!/confirm the detected grading policy/i.test((err&&err.message)||''))return;outcome.innerHTML='<div class="official-status">Your marks are saved. Confirm the grading policy above and Nexora will report your official standing.</div>'}
+  /* "above" was wrong: the confirm card sits ABOVE the marks, and this note
+     renders inside the grade panel, which is above the card -- so it pointed
+     a student up the page at nothing. Naming no direction at all is the
+     `unconfirmedNote` rule anyway: one sentence, and it names no button. */
+  function unconfirmedNote(err){const outcome=document.getElementById('gradeOutcome');if(!outcome)return;if(!/confirm the detected grading policy/i.test((err&&err.message)||''))return;outcome.innerHTML='<div class="official-status">Your marks are saved. Nexora reports your official standing once the grading policy is confirmed.</div>';
+    /* And the need line goes with it. The engine refuses an unconfirmed
+       policy, so nothing ever came back to replace "Working out what you
+       need…" and PHYS1004 sat with a spinner's sentence on it for as long
+       as the page was open. Nothing to say, nothing shown. */
+    const need=document.getElementById('needLine');if(need)need.hidden=true;}
   async function calculateGradeOutcomes(){const targetEl=document.getElementById('targetGrade');if(!targetEl)return;const r=await fetch(`/api/course/${encodeURIComponent(COURSE)}/grade-outcomes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:targetEl.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not calculate outcomes');const result=document.getElementById('gradeOutcome'),table=document.getElementById('outcomeTable'),need=document.getElementById('requiredFinalResult');if(d.mode==='multiple_options'){const status=schemeWarning(d)?'CHECK':d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML=`<div class="calculated-options">${(d.options||[]).map(o=>optionHtml(o,d.best_option?.option_name)).join('')}</div>`;if(need)need.textContent=needSentence(d)}else{const status=schemeWarning(d)?'CHECK':d.official_status;const note=standingNote(d);result.innerHTML=`<div class="official-status ${status.toLowerCase()}"><span>${status}</span><strong>${headlineHtml(d,note)}</strong><p>${standingLine(d,note)}</p>${weightsWarnHtml(d)}${scaleNoteHtml(d)}</div>`;table.innerHTML='';if(need)need.textContent=needSentence(d)}paintRules(d);paintReread(d);paintProvisional(d);return d}
   /* The chips and the Calculate button are gone: the target is a picker
      inside the sentence, and changing it recalculates. Nothing to press. */

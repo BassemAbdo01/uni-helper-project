@@ -352,20 +352,47 @@ def test_a_buried_name_proposal_is_not_offered_again(client):
 
 def test_a_proposal_the_rules_still_allow_survives(client):
     """The filter is the buried-name rule and nothing wider: a proposal is a
-    one-tap Yes, and taking a good one away costs the student the tap."""
+    one-tap Yes, and taking a good one away costs the student the tap.
+
+    `Pre-Lab Quiz` carries a real weight and "Assignments" is nowhere inside
+    its name, so neither rule has anything to say about it. It used to be
+    `Pre-course Quiz_2026`, which the course prices at 0 and which today is a
+    formality -- see the case below."""
     import app as nexora
     uid = _signup(client, nexora, "stands")
     _policy(nexora, uid)
     _sync(client, nexora, uid)
     with nexora.app.app_context():
         row = nexora.SyncedGrade.query.filter_by(
+            user_id=uid, course_full=COURSE, name="Pre-Lab Quiz").first()
+        row.suggested_to = "Assignments"
+        row.map_source = "unsure"
+        nexora.db.session.commit()
+    item = next(i for i in _panel(nexora, uid)["items"]
+                if i["name"] == "Pre-Lab Quiz")
+    assert item["suggested"] == "Assignments", item
+
+
+def test_a_proposal_for_a_zero_weight_item_is_not_offered(client):
+    """**A weight stated as zero is an answer.** `Pre-course Quiz_2026` is
+    priced at 0 in a gradebook that prices other things in percent, so it has
+    nowhere it needs to go and a one-tap Yes about it asks the student for a
+    decision that cannot have a consequence. Bassem's, 2026-12-24."""
+    import app as nexora
+    uid = _signup(client, nexora, "weightless")
+    _policy(nexora, uid)
+    _sync(client, nexora, uid)
+    with nexora.app.app_context():
+        row = nexora.SyncedGrade.query.filter_by(
             user_id=uid, course_full=COURSE, name="Pre-course Quiz_2026").first()
+        assert (row.course_weight or 0) == 0, row.course_weight
         row.suggested_to = "Assignments"
         row.map_source = "unsure"
         nexora.db.session.commit()
     item = next(i for i in _panel(nexora, uid)["items"]
                 if i["name"] == "Pre-course Quiz_2026")
-    assert item["suggested"] == "Assignments", item
+    assert item["suggested"] == "", item
+    assert item["must_place"] is False, item
 
 
 def test_the_outline_naming_the_item_still_licenses_it(client):

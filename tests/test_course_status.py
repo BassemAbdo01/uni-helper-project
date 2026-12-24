@@ -219,7 +219,33 @@ def test_a_mark_the_student_settled_is_theirs_and_does_decide(client, student):
         nexora.db.session.commit()
 
     out = verdict(student)
-    assert out["state"] == "on_track"
+    # "passed", not "on_track": every mark is in and the course is over. The
+    # point of this case is that the settled mark DECIDES -- were it taken
+    # back out there would be no result to pass with. See
+    # `_COURSE_STATUS_LABEL`.
+    assert out["state"] == "passed"
+
+
+def test_a_finished_course_does_not_say_on_track(client, student):
+    """**A course that is OVER has nothing to be on track for.** Every mark
+    in, every rule met, and the card read "On track" with a next step under
+    it -- a verdict about a future the course no longer has. Bassem's,
+    2026-12-24, from production."""
+    policy(student, marks=(("Labs", 88.0), ("Midterm", 91.0),
+                           ("Final Exam", 90.0)))
+
+    with nexora.app.app_context():
+        result, error = nexora._compute_official_result(student, COURSE)
+    assert not error
+    assert result["official_status"] == "PASS"
+
+    out = nexora._course_status(result)
+    assert out["state"] == "passed"
+    assert nexora._COURSE_STATUS_LABEL["passed"] == "Passed"
+    # It sorts last: a finished course cannot be the most urgent thing on a
+    # page ranked riskiest first.
+    assert (nexora._COURSE_STATUS_RANK["passed"]
+            > nexora._COURSE_STATUS_RANK["on_track"])
 
 
 # --------------------------------------------------------------------------

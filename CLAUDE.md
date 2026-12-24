@@ -99,6 +99,14 @@ edited; he does not pull.
   SHA-256, single-use, one hour, a new one invalidates the rest;
   `/forgot-password` answers identically either way. SMTP is unconfigured in
   production.
+- **A feed address is a credential and is rendered like one** — the token in
+  it opens the whole calendar with no sign-in, and `/connect-brightspace`
+  printed it as plain text. `type="password"` + a Show button.
+- **A course nobody is enrolled in is a 404, not an empty workspace**
+  (`_course_exists_for`, five `LIMIT 1` existence queries): an outline or a
+  typed mark counts as the course existing, so a paper-only course still
+  opens, and the 404 writes nothing. A page that behaves as though a thing
+  exists is a claim that it does.
 - **Anything through `innerHTML` goes through `esc()`.**
 - Canvas tokens Fernet-encrypted from `SECRET_KEY` via HKDF; rotating the key
   invalidates them. PII is deliberately not sent to Sentry. **Do not store
@@ -219,6 +227,14 @@ parsing in JavaScript.
   — the same aggregation the sheet is written with, carrying
   `_how_this_was_calculated`'s sentence, and "use theirs" stores that figure.
   SYSC2310's midterm is `Midterm_Total` 87/90, not its 30/30 part.
+- **And it drops before it compares** (`_outline_drop_counts` →
+  `_course_drop_counts`, into `_component_records`, `_apply_synced_grades` and
+  `_lms_component_view`): the OUTLINE's own drop lives in a `selection_rules`
+  entry whose members are NOT components on the sheet — the shape
+  `_virtual_components` discards, which is what guarantees it is not applied
+  twice. A rule whose members ARE components is choosing between them and is
+  not a drop. Six assignments read 97.5% against a student's 100%, and the two
+  were the same answer.
 - **A typed mark the LMS has not posted is not a result**
   (`_marks_waiting_on_the_lms`): the item exists and nothing is released, so
   **neither engine path has an `official_grade`** — no PASS, no "every
@@ -316,6 +332,16 @@ argument** — a name that matches outright is never reinterpreted.
   `_derive_course_weights` rightly invents nothing; reading the absence as
   small is the same guess in the other direction. A stated `lms_weight` with
   no derivable course weight ⇒ ask the student.
+- **A weight stated as ZERO is an answer, not a gap** (`_item_is_weightless`,
+  via `_item_is_a_formality`): None is "could not work out", 0 is the course
+  saying this cannot move the grade by any amount, so it is never must-place,
+  never blocking, never listed as uncovered, never proposed to a model and
+  never matched by name or category. **The precondition is the whole of what
+  makes it safe** — `_gradebook_prices_anything`: in a points-based book every
+  item reads 0 and the number is a format, so a zero means zero only where
+  some other item is a real number. Read off the whole gradebook, never one
+  row; the default is False, which is the behaviour from before the rule.
+  No `map_source` is forged. SYSC2310's `Pre-course Quiz_2026`.
 - **Asking and withholding are two questions.** `_item_must_be_placed` decides
   whether to ASK; **`_item_blocks_a_grade` decides whether to withhold the
   figure, and reads COURSE weight only** (≥ the same threshold). **Points out
@@ -604,7 +630,18 @@ see the result.
   the rest, the full list in the detail afterwards. One shape for a dict or a
   string. The moment a student decides is the moment that list is for.
 - **An unreadable name offers the re-read in the card** rather than letting
-  `/outline/confirm` answer a tap with a 409.
+  `/outline/confirm` answer a tap with a 409, and **the button is GONE on
+  every page**: `_policy_preview` carries `needs_reread`/`reread_sentence`,
+  read FRESH, so the workspace does not render `#confirmOutlinePolicy` and
+  `grade_calculator.html` does not build its own. A gate enforced where it is
+  written down instead of wherever a student can press is not a gate.
+- **One fact, one place**: `_flag_unreadable_component_names` ALSO files its
+  sentence as an ambiguity, so the card printed it twice in two voices.
+  `_ambiguity_lines(analysis, skip_unreadable=True)` for the card,
+  unfiltered (`detail_ambiguities`) for the collapsed record, matched by the
+  sentence `_unreadable_names_sentence` produces, never by words in it.
+- **`unconfirmedNote` points nowhere**: it renders in the grade panel, which
+  is ABOVE the card, and said "confirm the grading policy above".
 
 ## Dates, times and zones
 
@@ -941,7 +978,10 @@ see the result.
 - **Every course says where it stands, with the reason and one next step**
   (`_course_status`, `_course_verdict`, `_COURSE_STATUS_RANK`): off_track (a
   rule has FAILED, or `course_high` is under the pass mark), at_risk (what is
-  left must average more than what is achieved), on_track, unknown. Every one
+  left must average more than what is achieved), on_track, unknown, **passed**
+  — a course the engine has already decided says Passed, never "On track",
+  which is a forecast about a course that is still being marked, and it sorts
+  LAST because a finished course cannot be urgent. Every one
   is `_rule_verdict`'s own vocabulary — **no invented margin**, and
   exactly-reachable is not off track. `completed_weight`, not the standing,
   decides "nothing marked". A thin reading (`scheme_incomplete`) gets **no
@@ -950,6 +990,13 @@ see the result.
   (`_posted_result_for_status` blanks every `provisional_component` through
   `_hypothetical_rows`), **and the card must then say why it differs from its
   own figure** — two true numbers and no explanation is the bug.
+- **ONE number per course: the figure and the sentence under it come from one
+  result.** `_result_as_reported` is that one place — the overview, the
+  dashboard card and `/grade-outcomes` all read it, it re-sets
+  `component_rows[].provisional` (the flag that draws "use mine", the only way
+  a typed mark can ever count) and re-attaches `provisional_components`, and
+  where the posted-only pass cannot be computed it answers **None**, never the
+  unfiltered figure. **A what-if is never filtered through it.**
 - **A next step has to be something to DO**: the overall minimum is never one
   (the figure already states the pass mark) and neither is a message with no
   digit in it. `_evaluate_pass_rules` carries each rule's `type` through so
@@ -1250,6 +1297,13 @@ fulfil.
 gap costs a student; the same findings are logged at startup. Nexora degrades
 quietly by design, which is right for the student and invisible to whoever runs
 it.
+
+- **Feedback is SAVED, then emailed** (`_email_feedback`, both `/feedback` and
+  `/api/grades/report`) — the row is committed first, so no mail server can
+  cost a student their report, and the student is never shown an error about
+  Nexora's own SMTP. A failure logs the exact error **and the row id**. With no
+  SMTP nothing is attempted and the state is said out loud in the log.
+  `scripts/list_feedback.py` reads the backlog (read-only, no `--apply`).
 
 ## Testing rules
 

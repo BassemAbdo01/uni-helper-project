@@ -241,7 +241,15 @@ EXPECT = {
     # --- items the outline does not account for ---------------------------
     # Flagged, so the student can say where they belong. Never silently
     # counted, never silently dropped.
-    "uncovered_items": ["Pre-Lab Quiz", "Pre-course Quiz_2026"],
+    #
+    # `Pre-course Quiz_2026` is NOT here, and that is the point: this
+    # gradebook prices other items in percent (1.67, 30, ...) and prices
+    # that one at 0, so the course has said it cannot move the grade by any
+    # amount. There is nowhere it needs to go, and asking a student where it
+    # goes asks for a decision that cannot have a consequence. It was on
+    # this list, in production, on Bassem's own account, 2026-12-24.
+    # See `_item_is_weightless` and `_gradebook_prices_anything`.
+    "uncovered_items": ["Pre-Lab Quiz"],
     "never": {
         "labs_filled_from_a_similar_name": False,
         "midterm_parts_added_to_total": False,

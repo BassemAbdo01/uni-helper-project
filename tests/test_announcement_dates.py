@@ -159,6 +159,21 @@ def _signed_in(client):
         return nexora.User.query.order_by(nexora.User.id.desc()).first().id
 
 
+def _published_recently(days=3):
+    """A publish date the scan window still covers, measured at REQUEST time.
+
+    These three cases were written with 2026-10-08 in them and went red by
+    themselves on 2026-12-23, when that date fell outside
+    `ANNOUNCEMENT_SCAN_DAYS` (75) -- the rule in CLAUDE.md about a fixture
+    dated in the past being a test with a timer on it, demonstrated. The
+    cases are about the THROTTLE, not about the window, so the date is
+    anchored and the headroom is deliberate.
+    """
+    with nexora.app.app_context():
+        today = nexora._today_for_request()
+    return (today - timedelta(days=days)).isoformat() + "T15:23:00.000Z"
+
+
 def test_a_calendar_with_nothing_announced_never_spends_a_call(client):
     """The decision to scan is plain SQL and a regex. No candidates, no call."""
     _signed_in(client)
@@ -168,7 +183,7 @@ def test_a_calendar_with_nothing_announced_never_spends_a_call(client):
 
 def test_a_new_dated_announcement_makes_the_calendar_check(client):
     uid = _signed_in(client)
-    _announce(uid, "Midterm exam date", REAL, "2026-10-08T15:23:00.000Z")
+    _announce(uid, "Midterm exam date", REAL, _published_recently())
     body = client.get("/calendar").get_data(as_text=True)
     assert "auto: true" in body
 
@@ -176,7 +191,7 @@ def test_a_new_dated_announcement_makes_the_calendar_check(client):
 def test_it_does_not_check_again_straight_away(client):
     """Opening the calendar ten times a day must not cost ten Gemini calls."""
     uid = _signed_in(client)
-    _announce(uid, "Midterm exam date", REAL, "2026-10-08T15:23:00.000Z")
+    _announce(uid, "Midterm exam date", REAL, _published_recently())
     assert "auto: true" in client.get("/calendar").get_data(as_text=True)
     with nexora.app.app_context():
         user = nexora.User.query.filter_by(id=uid).first()
@@ -309,7 +324,14 @@ def test_reading_the_outline_costs_no_model_call(client):
     """It is already structured. Re-reading it with an LLM would spend quota to
     learn nothing -- and it is what lets a REVISED outline be picked up free."""
     uid = _signed_in(client)
-    _outline(uid, "SYSC2310", [{"description": "Final exam", "date": "December 12, 2026"}])
+    # Dated ahead of the student's own today, measured at REQUEST time: this
+    # case is about not spending a call, and a hard-coded "December 12, 2026"
+    # stopped being a date in the future on 2026-12-13 and took the banner
+    # with it. See `_published_recently`.
+    with nexora.app.app_context():
+        ahead = nexora._today_for_request() + timedelta(days=30)
+    _outline(uid, "SYSC2310",
+             [{"description": "Final exam", "date": ahead.strftime("%B %d, %Y")}])
     body = client.get("/calendar").get_data(as_text=True)
     assert "auto: true" in body          # the banner is offered...
     with nexora.app.app_context():

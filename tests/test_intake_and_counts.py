@@ -79,7 +79,22 @@ def test_an_outline_can_be_pasted_not_only_uploaded(client, student):
     assert r.get_json().get("source_uid"), "pasted text is stored like an uploaded file"
 
 
+def _enrol(student_id, code="BIOL1103"):
+    """A course row, so the workspace is a workspace.
+
+    `/course/<code>` 404s for a course the account holds nothing under --
+    rendering one was a claim that the course exists. These cases are about
+    what the page OFFERS, so the course has to be there first.
+    """
+    with nexora.app.app_context():
+        nexora.db.session.add(nexora.SyncedCourse(
+            id=uuid4().hex, user_id=student_id, source_uid="enrol:" + code,
+            course_code=code, course_name=code))
+        nexora.db.session.commit()
+
+
 def test_the_workspace_offers_the_paste_box(client, student):
+    _enrol(student)
     html = client.get("/course/BIOL1103").get_data(as_text=True)
     assert 'id="outlinePaste"' in html, "the page has to offer what the route already accepted"
 
@@ -237,6 +252,7 @@ def test_every_page_shows_the_whole_rail(client, student, url):
 
 
 def test_the_workspace_still_marks_the_course_it_is_on(client, student):
+    _enrol(student)
     items = rail_items(client, "/course/BIOL1103")
     assert items[-1] == "BIOL1103", "the course is the trailing item, after the shared nine"
 

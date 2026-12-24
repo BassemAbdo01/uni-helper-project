@@ -346,7 +346,7 @@ CASES = [
         "analysis": scheme([_final(100)]),
         "definitions": [
             definition(9, "Final Exam", category=0, weight=100, max_points=100.0),
-            definition(8, "Participation Survey", category=0, weight=0,
+            definition(8, "Participation Survey", category=0, weight=40,
                        max_points=10.0),
         ],
         "values": [value(9, 70.0, 100.0), value(8, 10.0, 10.0)],
@@ -354,6 +354,58 @@ CASES = [
         # Counting it invents a scheme the outline does not state; dropping it
         # loses a mark the student earned. Either way they are never told,
         # which is the part that makes it a trust problem rather than a bug.
+        #
+        # The survey carries a real weight on purpose. An item the course
+        # prices at exactly 0 is the one case where neither harm applies --
+        # it cannot move the grade by any amount, so it is not listed and
+        # not asked about (`_item_is_weightless`, and the two cases below).
+        "expect": {
+            "components": {"Final Exam": {"percent": 70.0}},
+            "official_grade": 70.0,
+            "uncovered_items": ["Participation Survey"],
+        },
+    },
+    {
+        "slug": "a_zero_weight_item_is_not_asked_about",
+        "title": "A pre-course quiz the course itself prices at nothing",
+        "course": "AGGR1016A",
+        "analysis": scheme([_final(100)]),
+        "definitions": [
+            definition(9, "Final Exam", category=0, weight=100, max_points=100.0),
+            definition(8, "Pre-course Quiz", category=0, weight=0,
+                       max_points=10.0),
+        ],
+        "values": [value(9, 70.0, 100.0), value(8, 10.0, 10.0)],
+        "categories": [],
+        # 0 and "no weight" are opposite facts and the code read them as one.
+        # None is "Nexora could not work out what this is worth" and is a
+        # reason to ASK; 0 is the course saying this cannot move the grade,
+        # which settles it. Asking where a 0% quiz goes asks a student for a
+        # decision that cannot have a consequence. Bassem's, 2026-12-24.
+        "expect": {
+            "components": {"Final Exam": {"percent": 70.0}},
+            "official_grade": 70.0,
+            "uncovered_items": [],
+        },
+    },
+    {
+        "slug": "a_points_only_gradebook_states_no_zero",
+        "title": "Every item reads 0 because nothing is priced in percent",
+        "course": "AGGR1017A",
+        "analysis": scheme([_final(100)]),
+        "definitions": [
+            definition(9, "Final Exam", category=0, weight=0, max_points=100.0),
+            definition(8, "Participation Survey", category=0, weight=0,
+                       max_points=10.0),
+        ],
+        "values": [value(9, 70.0, 100.0), value(8, 10.0, 10.0)],
+        "categories": [],
+        # The precondition on the case above, and the whole of what makes it
+        # safe. In a points-based book every item carries Weight 0 and the
+        # number is a format, not a price -- so reading a bare 0 as "worth
+        # nothing" would quietly drop the entire gradebook. A zero means zero
+        # only where some OTHER item is a real number.
+        # See `_gradebook_prices_anything`.
         "expect": {
             "components": {"Final Exam": {"percent": 70.0}},
             "official_grade": 70.0,

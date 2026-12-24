@@ -139,6 +139,10 @@
 .course .cstat em{font-style:normal;font-size:11.5px;line-height:1.4;color:var(--fg-2)}
 .course .cstat em.nx{color:var(--fg-3)}
 .course .cstat.on_track i{border-color:rgba(127,176,138,.5);color:var(--green)}
+/* A finished course reads the same green as one on track: it IS the good
+   outcome, and a neutral chip on a course that passed looks like Nexora
+   not having worked it out. */
+.course .cstat.passed i{border-color:rgba(127,176,138,.5);color:var(--green)}
 /* Amber, not red: nothing has failed yet, and a red card on a course the
    student can still pass is a claim about them Nexora cannot make. */
 .course .cstat.at_risk i{border-color:rgba(239,197,132,.55);color:var(--amber)}

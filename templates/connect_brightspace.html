@@ -127,15 +127,25 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
     <div class="body pad">
       <form method="POST" action="/save_feed">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {# **The address IS the credential.** This link carries a token that
+           opens the student's whole Brightspace calendar to anyone holding
+           it -- no sign-in, no second factor -- and it was printed in clear
+           text on a page people open in libraries, in lectures and on
+           shared screens. A password field is the honest shape for it: it
+           is still editable, still pasteable, and reading it over somebody's
+           shoulder now takes a deliberate click. Bassem's, 2026-12-24. #}
         <div class="field">
           <label for="feed_url">Brightspace calendar feed link</label>
           <div class="inline">
-            <input type="text" id="feed_url" name="feed_url" value="{{ feed_url or '' }}"
+            <input type="password" id="feed_url" name="feed_url" value="{{ feed_url or '' }}"
+                   autocomplete="off" spellcheck="false"
                    placeholder="https://brightspace…/d2l/le/calendar/feed/…"
                    aria-label="Paste Brightspace calendar feed link">
+            <button class="btn-ghost" type="button" id="revealFeed"
+                    aria-controls="feed_url" aria-pressed="false">Show</button>
             <button class="btn" type="submit">Save link</button>
           </div>
-          <p class="hint">In Brightspace: Calendar &rarr; Subscribe &rarr; copy the feed address.</p>
+          <p class="hint">In Brightspace: Calendar &rarr; Subscribe &rarr; copy the feed address. Anyone with this link can read your calendar, so treat it like a password.</p>
         </div>
       </form>
     </div>
@@ -331,6 +341,21 @@ input[type=file]::file-selector-button{margin-right:12px;padding:6px 12px;border
       button.textContent = 'Could not generate a key — try again';
     }
     button.disabled = false;
+  });
+})();
+
+/* The feed link is masked because the address is the whole credential; this
+   is the deliberate click that uncovers it. `aria-pressed` carries the state
+   to a screen reader, which is the only thing a visual mask tells nobody. */
+(function () {
+  const field = document.getElementById('feed_url');
+  const toggle = document.getElementById('revealFeed');
+  if (!field || !toggle) return;
+  toggle.addEventListener('click', () => {
+    const shown = field.type === 'text';
+    field.type = shown ? 'password' : 'text';
+    toggle.textContent = shown ? 'Show' : 'Hide';
+    toggle.setAttribute('aria-pressed', shown ? 'false' : 'true');
   });
 })();
 </script>

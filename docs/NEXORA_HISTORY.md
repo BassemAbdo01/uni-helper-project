@@ -5739,6 +5739,205 @@ arriving, and the colour that means "your grade is in danger" has to keep
 meaning only that.
 
 
+## The 2026-12-24 production audit, part one: correctness and security
+
+Bassem went through the live site as a student on build `8fd186c`, with real
+students already using it, and came back with twenty-eight findings. He asked
+for them in two pushes, correctness and security first. These are those.
+
+### Two true numbers for one course
+
+The Grades overview printed `CCDP 91.22%` as the headline with "you are
+averaging 90.6%" in the sentence directly under it. ELEC read 89.50% / 90.8%.
+MATH read 95.00% / 100%. Three courses, three pairs of figures, all six of
+them arithmetically correct.
+
+The cause was that the card had two sources. The FIGURE came straight off
+`_compute_official_result`, which counts every mark on the sheet including one
+the student typed in to see what they needed. The VERDICT's sentence came off
+`_posted_result_for_status`, which takes those marks back out and asks the
+engine again — the rule from the previous round, that a verdict may never rest
+on a mark the LMS has not posted. Both halves were doing exactly what they
+were written to do, and together they told the student two things.
+
+`_result_as_reported(user_id, course, result)` is now the single place either
+is read from, and it returns `(the result a screen may print, the marks it had
+to leave out)`. The overview, the dashboard card and `/grade-outcomes` all go
+through it, which is what makes the figure and the sentence incapable of
+parting company again.
+
+Two things nearly went wrong writing it. The first draft fell back to the
+unfiltered result when the posted-only engine call failed, while still
+returning the list of excluded marks — which would have printed a figure
+counting the typed mark beside a sentence saying it was excluded, the exact
+contradiction being fixed, one layer deeper. It returns `None` instead and the
+caller uses the `unavailable` state it already has.
+
+The second is subtler and is the reason this cannot simply blank the marks:
+blanking them also clears `component_rows[].provisional`, and that flag is
+what draws the row's "It is final, use mine" button — the only way a student
+can ever make a typed mark count (`source='manual'`, which is the one thing
+standing between a course whose instructor never posts and a permanent
+INCOMPLETE). So `_result_as_reported` re-sets `provisional: True` on the
+matching rows, and the route re-attaches `provisional_components`.
+
+A what-if is never filtered through it. A hypothetical is the one place a
+typed mark SHOULD count, because it is the question being asked; the
+exclusion belongs at the reporting layer and `_hypothetical_rows` is pinned by
+a test that reads its source.
+
+### A requirement already met is not a requirement
+
+SYSC2310 showed `PASS 90.00%` with "You need 27% on the final exam" beneath
+it. The need line is computed from what is outstanding, and nothing was
+outstanding — the figure it was advising about had already been counted into
+the figure above it. `needSentence` now returns `''` once there is an
+`official_grade`, and `paintReread` hides the line rather than emptying it, so
+no stray label is left behind.
+
+### The outline's drop rules, in the conflict check
+
+The Assignments row read "Brightspace 97.5% (average of 6), yours 100%" and
+asked the student to resolve the difference. There was no difference: the
+outline drops the lowest of the six, which takes 97.5% to exactly 100%.
+
+The drop could not be read off `SyncedGrade.drop_lowest` — that is
+Brightspace's own `NumberOfLowestToDrop`, and this course's gradebook does not
+state it. The outline states it, as a `selection_rules` entry whose named
+members (`Assignment 1`, `Assignment 2`, ...) are not components on the sheet
+at all. That shape is one `_virtual_components` silently discards:
+`_find_grade_row` returns None for every member, `vals` comes out empty and
+the rule is skipped.
+
+That discarded shape became the signal. `_outline_drop_counts` reads exactly
+the rules nothing else claims — if any member IS a component on the sheet, the
+rule is choosing BETWEEN components, `_virtual_components` owns it, and
+reading it here as well would drop a mark twice. The count then reaches
+`_component_records` (so the engine's own figure has it), `_apply_synced_grades`
+and `_lms_component_view` (so the conflict box compares like with like).
+`_aggregate_component` already refused to apply a drop until every instance is
+marked, so no new guard was needed.
+
+### Zero is a price, not a gap
+
+A `Pre-course Quiz` worth 0% of the course was being put to the student to
+place. `course_weight` None and `course_weight` 0.0 are opposite facts and the
+code read them as the same one: None is "Nexora could not work out what this
+is worth" — the ECOR1034B finding, and a reason to ASK — while 0 is the course
+saying this item cannot move the grade by any amount, which settles the
+question outright. Asking where a 0% quiz goes asks a student to make a
+decision that cannot have a consequence.
+
+The corpus caught the danger in that on the first run, which is what the
+corpus is for. In a points-based gradebook every item can carry `Weight: 0` —
+the course is marked out of points and nothing is priced in percent — so
+reading a bare zero as "worth nothing" would quietly drop the entire book.
+`_gradebook_prices_anything` is the precondition and the whole of what makes
+the rule safe: a zero means zero only where some OTHER item is a real number.
+It is read off the whole gradebook rather than one row, threaded through every
+call site that decides this (the sync, the re-map, the model-apply path, the
+uncovered list, the panel), and its default is False — which is the behaviour
+Nexora had before the rule existed.
+
+No `map_source` is forged. 'skip' means the student was asked and answered,
+and inventing that is the one thing none of this may do; the item is simply
+never asked about, never blocking, never listed and never matched by name or
+category.
+
+`tests/golden/parts_totals_and_two_schemes.py` lost `Pre-course Quiz_2026`
+from its `uncovered_items` as a result, and the corpus gained two cases: the
+zero-weight item that is not asked about, and the points-only gradebook where
+every item reads 0 and the rule must not fire.
+
+### The confirm gate, wherever the button is
+
+PHYS1004's saved analysis carries a component called `out of 12)`.
+`/outline/confirm` has refused that with a 409 since the readability check
+shipped, and the workspace knew it and printed the re-read offer. The
+calculator did not: it rendered "Looks right", took the tap, and handed back
+the error. A gate enforced where it happens to be written down rather than
+wherever a student can press the button is not a gate.
+
+`_policy_preview` now carries `needs_reread` and `reread_sentence`, read
+FRESH — the saved PHYS1004 policies predate the check and carry no flag, and
+one of them is already confirmed. The workspace stops rendering
+`#confirmOutlinePolicy` entirely; the calculator prints the sentence and the
+way out instead of building its own button.
+
+The warning printed twice because `_flag_unreadable_component_names` files its
+sentence as an ambiguity — rightly, since the collapsed detail is the record
+of everything the reading could not settle — and the card also prints it as
+its own block with the re-read beside it. The card now reads
+`_ambiguity_lines(analysis, skip_unreadable=True)` and the detail reads the
+full list, matched by the sentence `_unreadable_names_sentence` produces
+rather than by any word in it, so this can never start filtering a student's
+real ambiguity that happens to mention a name.
+
+And the banner pointed the wrong way: `unconfirmedNote` renders inside the
+grade panel, which sits ABOVE the confirm card, and it said "confirm the
+grading policy above". It names no direction now, which is `unconfirmedNote`'s
+rule anyway — one sentence, naming no button.
+
+### The feed address was printed in clear text
+
+`/connect-brightspace` rendered the Brightspace calendar feed URL as
+`<input type="text">`. That address is the whole credential: the token in it
+opens the student's entire calendar to anyone holding it, with no sign-in and
+no second factor, and the page is one people open in libraries, in lectures
+and on shared screens. It is a password field with a Show button now — still
+editable, still pasteable, and reading it over somebody's shoulder takes a
+deliberate click.
+
+### A course that does not exist rendered a workspace
+
+`/course/<anything>` rendered a complete workspace for any string: empty tabs,
+live buttons, and an outline intake that would have written a grading policy
+for a code somebody mistyped. A page that behaves as though a thing exists is
+a claim that it does.
+
+`_course_exists_for` is five `LIMIT 1` existence queries, short-circuited —
+and deliberately not "is there a `SyncedCourse`". A course exists for a
+student who uploaded an outline and never synced, or who typed marks in by
+hand, and 404ing on those would have deleted real work from under them. The
+404 writes nothing, which is pinned per table with a commit inside the same
+session, because the Flask test client tears its own session down with a
+rollback.
+
+A second account was set up and every door tried: the workspace, the engine
+asked directly for the other account's course, the JSON routes that take a
+course in the path, and the `.ics` feed. Each account's feed carries exactly
+its own deadlines, and an address nobody minted answers for nobody.
+
+### Feedback was saved and never sent
+
+Both paths — the Feedback page and "Report a mistake" under every grade —
+wrote a `Feedback` row and stopped. The page said "Thanks. Your feedback was
+sent." Nobody was reading the table, so every report any student has ever
+filed has been sitting in Postgres unread, and the sentence on the screen was
+a claim about something the app did not do: rule 3, on the most sensitive
+screen there is.
+
+`_email_feedback` sends it to `SUPPORT_EMAIL`, with the course, the kind, the
+user id, the recorded time, the message and the server-computed context. The
+ORDER is the rule, and it is `reminded_at`'s: the row is committed by the
+caller BEFORE the message is attempted, so a mail server that is down, slow or
+misconfigured cannot cost a student their report. A failure logs the exact
+SMTP error (`send_email` already does) plus the row id, because "a message
+failed" is not actionable and "feedback 41 is on file and was not delivered"
+is. The student is told their feedback was received, because it was, and is
+never shown an error about Nexora's own mail setup. With no SMTP configured
+nothing is attempted and the state is said out loud in the log.
+
+`scripts/list_feedback.py` reads the backlog: read-only, no `--apply`,
+`default_transaction_read_only` enforced after the import because importing
+`app` writes. It prints the student's own words, because reading them is the
+point, and a user id rather than a name or an address.
+
+`/feedback` was also stamping `created_at` with `datetime.now()` while
+`/api/grades/report` used `utcnow()`, so the two paths sorted wrongly against
+each other in the one table an operator reads by time.
+
+
 ## Conventions
 
 - Match the surrounding style in `app.py` — it is dense and compact in places;

@@ -1,0 +1,37 @@
+{% extends "app_base.html" %}
+{% set nav_active = 'home' %}
+{% block title %}Course not found — Nexora{% endblock %}
+
+{#
+  A workspace for a course this account holds nothing under used to render in
+  full: empty tabs, live buttons, and an outline intake that would have
+  written a grading policy for a code somebody mistyped. A page behaving as
+  though a thing exists is a claim that it does.
+
+  Deliberately plain and deliberately short. It is not an error the student
+  caused, there is nothing here for them to fix, and the one useful thing on
+  the screen is the way back to the courses they do have.
+#}
+{% block body %}
+<div class="wrap">
+  <section class="card">
+    <header>
+      <div>
+        <span class="k">Not found</span>
+        <h2>Nexora has nothing under {{ course }}</h2>
+      </div>
+    </header>
+    <div class="body pad">
+      <p>No course with this code has been imported into your account, and
+         nothing has been entered under it by hand.</p>
+      <p class="hint">If you expected it to be here, run a sync — Nexora imports
+         every course in every term, so a course your university lists should
+         arrive on the next one.</p>
+      <p>
+        <a class="btn" href="{{ url_for('home') }}">Your courses</a>
+        <a class="btn-ghost" href="{{ url_for('connect_brightspace') }}">Manage sync</a>
+      </p>
+    </div>
+  </section>
+</div>
+{% endblock %}
