@@ -773,6 +773,17 @@ def _material_section(row):
     return "other"
 
 
+def _count_in_groups(groups):
+    """How many rows these groups actually hold.
+
+    The one definition of what a material stat counts. Every count on the
+    Lectures tab is taken from the groups the template is handed, so the
+    number beside a heading and the rows under it cannot drift apart --
+    whatever the sectioning, the grouping or the flattening decide.
+    """
+    return sum(len(g.get("items") or []) for g in (groups or []))
+
+
 def _flatten_thin_groups(groups):
     """Drop the sub-headings when they are not organising anything.
 
@@ -828,6 +839,24 @@ def _display_code(code):
     """The code to print on a card, or "" when the code is a placeholder."""
     text = str(code or "").strip()
     return "" if _PLACEHOLDER_CODE.match(text) else text
+
+
+def _code_identifies_a_course(code):
+    """Can this code stand for one course, as a key?
+
+    `OTHER` cannot. `_normalize_course_code("")` is `OTHER`, so every org
+    unit that states no code of its own -- which is most training shells,
+    and is half of what `_looks_non_academic` reads -- carries it. Keying a
+    LIST on it collapses all of them into one row.
+
+    Deliberately separate from `_display_code`, which is still what decides
+    what to PRINT on a card, and which `_looks_non_academic`'s weak tier
+    reads as its precondition: teaching that function to call `OTHER` a
+    placeholder would widen the tier that hides courses, and hiding a real
+    course costs its outline, its grades, its deadlines and its plan.
+    """
+    text = str(code or "").strip()
+    return bool(_display_code(text)) and text.upper() != "OTHER"
 
 
 # EHS, AODA, WHMIS, orientation and training shells are real Brightspace org
@@ -3145,6 +3174,27 @@ def local_date_iso(value, zone=None, naive_is_utc=True):
     return stamp.astimezone(zone or timezone.utc).date().isoformat()
 
 
+def _published_instant(value):
+    """The moment a source timestamp names, for ORDERING only, as UTC.
+
+    "Newest first" over a day's worth of notices needs the time of day the
+    LMS stated, which `local_date_iso` deliberately throws away because the
+    day is what a student is shown. A bare date sorts at midnight, and
+    anything unparseable sorts at the beginning of time rather than
+    inventing a position for itself.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone.utc)
+
+
 def local_time_label(value, zone=None, naive_is_utc=True):
     """The clock time a deadline falls at, in the student's zone, as HH:MM.
 
@@ -4017,7 +4067,18 @@ def landing():
     # carry a hardcoded number that has quietly stopped being true. "Free while
     # you study. No card." shipped for one deploy after the trial went live,
     # which reads as a promise of permanent free access.
-    return render_template("landing.html")
+    #
+    # The demo timeline's dates are computed here for the same reason. They
+    # were written into the markup as "Oct 18" and "Oct 21" beside pills
+    # reading "2 weeks" and "3 weeks", which stopped being true in October
+    # and then read as a product that had not been touched since. A
+    # screenshot of a stale deadline is a claim about how current Nexora is.
+    today = _today_for_request()
+    _day = lambda n: "%s %d" % ((today + timedelta(days=n)).strftime("%b"),
+                                (today + timedelta(days=n)).day)
+    return render_template("landing.html",
+                           demo_midterm=_day(14), demo_brief=_day(21),
+                           demo_weekday=(today + timedelta(days=3)).strftime("%a"))
 
 
 
@@ -6825,13 +6886,20 @@ def _recent_updates(user, limit=4, within_days=None):
         if within_days is not None and (today - day).days > within_days:
             continue
         out.append({
-            "title": row.title or "Untitled", "course_full": row.course_full or "",
+            "title": _as_lms_text(row.title) or "Untitled",
+            "course_full": row.course_full or "",
             # "Sep 12" on a notice from two years ago reads as this September.
             "kind": row.content_type, "day": day,
             "pretty": day.strftime("%b %d") if day.year == today.year else day.strftime("%b %d, %Y"),
             "link": _lms_link(row.source_url),
+            # The DAY is what gets printed; the INSTANT is what orders. Four
+            # notices posted on the same morning were sorted by their titles
+            # backwards, which is not an order a student can read as anything.
+            "_at": _published_instant(row.published_at),
         })
-    out.sort(key=lambda u: (u["day"], u["title"]), reverse=True)
+    out.sort(key=lambda u: (u["day"], u["_at"], u["title"]), reverse=True)
+    for item in out:
+        item.pop("_at", None)
     return out[:limit]
 
 
@@ -7188,14 +7256,28 @@ def home():
     # One entry per code, newest offering, the same rule every other list on
     # this page follows -- two screens disagreeing about which offering a code
     # means is the same class of bug as two disagreeing about a grade.
+    # ...but a PLACEHOLDER code identifies nothing, so it cannot be the key
+    # this list dedupes on. A training shell has no course code of its own --
+    # that absence is half of what `_looks_non_academic` reads -- so every
+    # shell on the account normalises to the same placeholder, and collapsing
+    # by code left ONE row standing for all of them. The extension found 39
+    # courses, the dashboard showed 37, and the list whose whole job is to
+    # account for the difference named one of the two. A row that is hidden
+    # and unaccounted for is indistinguishable from one that failed to
+    # import, which is the thing this list exists to rule out.
+    _hidden_rows = [c for c in all_synced_courses if bool(getattr(c, "is_hidden", False))]
+    _by_code = _newest_offering_per_code(
+        [c for c in _hidden_rows if _code_identifies_a_course(c.course_code)])
     non_academic = sorted(
         ({"course": row.course_code,
+          # The ROW, so Put back puts this one back and not every shell
+          # sharing the `OTHER` placeholder with it.
+          "uid": row.source_uid or "",
           "display_code": _display_code(row.course_code),
           "title": row.course_name or row.course_code,
           "term": row.term or ""}
-         for row in _newest_offering_per_code(
-             [c for c in all_synced_courses
-              if bool(getattr(c, "is_hidden", False))]).values()),
+         for row in list(_by_code.values())
+         + [c for c in _hidden_rows if not _code_identifies_a_course(c.course_code)]),
         key=lambda c: c["title"].lower())
 
     return render_template(
@@ -8687,7 +8769,7 @@ def calendar_from_image():
         # dead end as OTHER, wearing a better label.
         course = _resolve_known_course(str(item.get("course") or ""),
                                        current_user.id) or "OTHER"
-        title = str(item.get("title") or "").strip()[:200] or "Scheduled"
+        title = _lms_text(item.get("title"), 200) or "Scheduled"
         if _already_on_the_calendar(current_user.id, course, day, title):
             already += 1
             continue
@@ -8918,7 +9000,7 @@ def scan_announcements():
         if day > today + timedelta(days=ANNOUNCEMENT_HORIZON_DAYS):
             continue
         course = row.course_full or "OTHER"
-        title = str(item.get("title") or "").strip()[:200] or (row.title or "Exam")
+        title = _lms_text(item.get("title"), 200) or (row.title or "Exam")
         if _already_on_the_calendar(current_user.id, course, day, title):
             skipped_have += 1
             continue
@@ -11877,6 +11959,83 @@ def _content_payload_hash(payload):
     return hashlib.sha256(raw).hexdigest()
 
 
+_ENTITY_RE = re.compile(r"&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+
+
+def _lms_text(value, limit=None):
+    """A string the LMS gave us, as TEXT rather than as markup.
+
+    Brightspace and Canvas both hand over titles, module names and course
+    names HTML-escaped, because on their own pages the string is going into
+    a document. Ours is going into a database column and then through
+    Jinja, which escapes it again, so "Lab 3 &#160;&amp; 4" reached the
+    student exactly like that -- on the dashboard, in Recent updates, on
+    every card and in every list.
+
+    The extension had a hand-written replace chain for six entities, which
+    is why `&amp;` was already readable and `&#160;` was not. A list of six
+    is not a decoder: `html.unescape` knows every named reference and both
+    numeric forms, and this is the server's job anyway -- the extension is
+    transport only.
+
+    NBSP becomes an ordinary space, because the only thing it does in a
+    title is defeat `.strip()` and every whitespace rule downstream.
+    """
+    text = str(value or "")
+    if not text:
+        return ""
+    if _ENTITY_RE.search(text):
+        text = html_module.unescape(text)
+    text = text.replace("\u00a0", " ").replace("\u200b", "")
+    text = re.sub(r"[ \t\r\f\v]+", " ", text).strip()
+    return text[:limit] if limit else text
+
+
+def _still_encoded(value):
+    """Is this stored string one written before `_lms_text` existed?
+
+    A positive signal with a safe default. `_lms_text` leaves no entity
+    reference behind, so a stored string that still carries one was written
+    by an older build and may be decoded on READ -- which is how a course
+    whose term has ended, and which will never sync again, still reads
+    properly. A string the rule has already been through is returned
+    untouched, so nothing is decoded twice.
+
+    The one case it cannot tell apart is a title whose source really did
+    say `&amp;amp;` and meant the five characters `&amp;`. Nexora reads
+    that as `&`.
+    """
+    return bool(value) and bool(_ENTITY_RE.search(str(value)))
+
+
+def _as_lms_text(value):
+    """`_lms_text` for a stored value, applied only where it is still needed."""
+    return _lms_text(value) if _still_encoded(value) else str(value or "")
+
+
+def _only_the_decoding_changed(was, now):
+    """Did this row change, or was it only read properly for the first time?
+
+    Compared field by field: every field that differs must differ only in
+    that the stored one was still HTML-escaped. A row where anything else
+    moved is a real update and is announced as one.
+    """
+    for key, before in (was or {}).items():
+        fresh = (now or {}).get(key)
+        if str(before or "") == str(fresh or ""):
+            continue
+        if not _still_encoded(before) or _lms_text(before) != str(fresh or ""):
+            return False
+    return True
+
+
+# `{{ row.title|lms }}`, for a template printing a string the LMS wrote. The
+# importers decode on the way IN, so this only ever has work to do on a row
+# stored before `_lms_text` existed -- a course whose term has ended and which
+# may never sync again still reads properly.
+app.jinja_env.filters["lms"] = _as_lms_text
+
+
 def _html_to_text(value):
     """Flatten an LMS description to readable text.
 
@@ -12006,6 +12165,14 @@ def course_workspace(course_code):
     # the integrity policy. Doing it on the server fixes the rows already in
     # the database; the extension fix only helps what is scraped after it.
     _sections = _section_course_material(lectures, resources)
+    # Built ONCE, and every count below is taken from these -- not from the
+    # buckets they were built out of. The stat read 32 above a list of 31,
+    # which is indistinguishable from losing a row, and a reader cannot tell
+    # which of the two numbers to believe.
+    _lecture_groups = _flatten_thin_groups(_organise_course_items(_sections["lecture"], course))
+    _recording_groups = _flatten_thin_groups(_organise_course_items(_sections["recording"], course))
+    _lab_groups = _flatten_thin_groups(_organise_course_items(_sections["lab"], course))
+    _other_groups = _flatten_thin_groups(_organise_course_items(_sections["other"], course))
     # Read fresh, never stored: the policies carrying an unreadable name
     # predate the check, and one of them is CONFIRMED.
     _unreadable = _unreadable_component_names(outline_analysis)
@@ -12029,23 +12196,22 @@ def course_workspace(course_code):
         # Four headings in the order a student reaches for them: the slides,
         # the recording of the same lecture, the lab or tutorial, and then
         # everything that is not teaching material at all.
-        lecture_groups=_flatten_thin_groups(
-            _organise_course_items(_sections["lecture"], course)),
-        recording_groups=_flatten_thin_groups(
-            _organise_course_items(_sections["recording"], course)),
-        recording_count=len(_sections["recording"]),
-        lab_groups=_flatten_thin_groups(
-            _organise_course_items(_sections["lab"], course)),
-        lab_count=len(_sections["lab"]),
-        # The stat counts what the tab actually SHOWS as teaching material.
-        # Left as the raw bucket it would read 18 above a list of seven --
-        # the same "37 courses in the extension, 11 on the dashboard" bug,
-        # one screen down.
-        lecture_count=len(_sections["lecture"]) + len(_sections["recording"]),
-        resource_groups=_flatten_thin_groups(
-            _organise_course_items(_sections["other"], course)),
-        other_count=len(_sections["other"]),
-        slide_count=len(_sections["lecture"]),
+        lecture_groups=_lecture_groups,
+        recording_groups=_recording_groups,
+        recording_count=_count_in_groups(_recording_groups),
+        lab_groups=_lab_groups,
+        lab_count=_count_in_groups(_lab_groups),
+        # The stat beside the tab counts every row the tab RENDERS, which is
+        # all four sections -- the labs and the other course material are on
+        # that tab too. Left as lectures-plus-recordings it read 7 above a
+        # list of 12, and taken from the raw bucket it read 18 above a list
+        # of 7: the same "37 courses in the extension, 11 on the dashboard"
+        # bug, one screen down.
+        lecture_count=sum(_count_in_groups(g) for g in
+                          (_lecture_groups, _recording_groups, _lab_groups, _other_groups)),
+        resource_groups=_other_groups,
+        other_count=_count_in_groups(_other_groups),
+        slide_count=_count_in_groups(_lecture_groups),
         quizzes=quizzes,
         announcements=announcements,
         course_outlines=course_outlines,
@@ -17635,10 +17801,21 @@ def course_visibility(course_code):
     if action == "restore":
         HiddenCourse.query.filter_by(user_id=current_user.id, course_code=course).delete(synchronize_session=False)
         rows = SyncedCourse.query.filter_by(user_id=current_user.id, course_code=course).all()
+        # A training shell states no course code of its own, so every one on
+        # the account carries `OTHER` and a restore keyed on the code put ALL
+        # of them back -- a button that does more than it says. `source_uid`
+        # is the row's identity, which is the whole reason `_import_courses`
+        # matches on it and not on the code.
+        uid = str(data.get("uid") or "").strip()
+        if uid:
+            rows = [r for r in rows if r.source_uid == uid]
+            if not rows:
+                return jsonify({"error": "That course is not on your account."}), 404
         for row in rows:
             row.is_hidden = False
         db.session.commit()
-        return jsonify({"ok": True, "hidden": False, "course": course})
+        return jsonify({"ok": True, "hidden": False, "course": course,
+                        "restored": len(rows)})
 
     tombstone = HiddenCourse.query.filter_by(user_id=current_user.id, course_code=course).first()
     if not tombstone:
@@ -17756,7 +17933,7 @@ def _import_courses(user, courses):
         if HiddenCourse.query.filter_by(user_id=user.id, course_code=code).first():
             counts["unchanged"] += 1
             continue
-        name = str(item.get("course_name") or item.get("name") or item.get("title") or code).strip()[:1000]
+        name = _lms_text(item.get("course_name") or item.get("name") or item.get("title") or code, 1000)
         # Defensive cleanup for raw Brightspace cross-list/section metadata.
         name = re.sub(r"^\s*(Merge|Crosslist)\s+", "", name, flags=re.I)
         name = re.sub(r"\[[\d:\s,]+\]", " ", name)
@@ -18321,7 +18498,7 @@ def _import_deadlines(user, items, default_course=""):
         kind_name = str(item.get("content_type") or "").strip().lower()
         if kind_name not in {"assignment", "quiz"}:
             continue
-        title = str(item.get("title") or "").strip()
+        title = _lms_text(item.get("title"))
         due_iso = local_date_iso(item.get("due_at") or item.get("due_date"), zone)
         if not title or not due_iso:
             continue
@@ -18601,7 +18778,7 @@ def _import_content(user, payload):
     # must not itself need the table to be small.
     wanted = set()
     for item in items[:CONTENT_IMPORT_MAX]:
-        item_title = str(item.get("title") or "").strip()
+        item_title = _lms_text(item.get("title"))
         if not item_title:
             continue
         wanted.add(_content_source_uid(item, _normalize_course_code(
@@ -18627,7 +18804,7 @@ def _import_content(user, payload):
         ))
 
     for item in items[:CONTENT_IMPORT_MAX]:
-        title = str(item.get("title") or "").strip()
+        title = _lms_text(item.get("title"))
         if not title:
             continue
         course = _normalize_course_code(
@@ -18644,7 +18821,7 @@ def _import_content(user, payload):
             "source_url": source_url,
             # Bounded per kind, and marked when it bounds. See _CONTENT_TEXT_CAP.
             "content_text": _cap_content_text(item.get("content_text"), kind),
-            "module_name": str(item.get("module_name") or "")[:1000],
+            "module_name": _lms_text(item.get("module_name"), 1000),
             "published_at": str(item.get("published_at") or "")[:80],
             # Sent by every extension version in the wild, including the one on
             # the Web Store, and dropped here until now.
@@ -18656,6 +18833,11 @@ def _import_content(user, payload):
             if existing.content_hash == fingerprint:
                 counts["unchanged"] += 1
                 continue
+            was = {"title": existing.title, "module_name": existing.module_name,
+                   "content_text": existing.content_text,
+                   "content_type": existing.content_type,
+                   "source_url": existing.source_url,
+                   "published_at": existing.published_at}
             existing.course_full = course
             existing.title = title
             existing.content_type = item_data["content_type"]
@@ -18667,9 +18849,17 @@ def _import_content(user, payload):
             existing.content_hash = fingerprint
             existing.updated_at = datetime.utcnow()
             counts["updated"] += 1
-            announce(course, "content_updated", f"{title} updated",
-                     f"{item_data['content_type'].title()} content changed in Brightspace.",
-                     source_uid)
+            # A row that differs only by its DECODING has not changed, and
+            # nobody is told about it. `_lms_text` arrived after these rows
+            # were written, so the first sync after it ships rewrites every
+            # title carrying an entity -- which is the point -- but announcing
+            # each one would put "Lab 3 & 4 updated" in front of every student
+            # for work that did not move, and a row in academic_update for
+            # each, which is the table that filled the database once already.
+            if not _only_the_decoding_changed(was, item_data):
+                announce(course, "content_updated", f"{title} updated",
+                         f"{item_data['content_type'].title()} content changed in Brightspace.",
+                         source_uid)
         else:
             db.session.add(CourseContent(
                 id=uuid4().hex, user_id=user.id, course_full=course,
@@ -22010,7 +22200,7 @@ def canvas_sync(user, fetch_list=None, base_url=None):
         course_payload.append({
             "source_uid": f"canvas:{base}:{cid}",
             "course_code": raw_code,
-            "course_name": str(course.get("name") or raw_code),
+            "course_name": _lms_text(course.get("name") or raw_code),
             "term": _canvas_term_label(course),
             "image_url": str(course.get("image_download_url") or ""),
             "brightspace_url": f"{base}/courses/{cid}",
@@ -22041,7 +22231,7 @@ def canvas_sync(user, fetch_list=None, base_url=None):
         for row in assignments:
             if not isinstance(row, dict):
                 continue
-            title = str(row.get("name") or "").strip()
+            title = _lms_text(row.get("name"))
             if not title:
                 continue
             uid = f"canvas:{base}:{cid}:assignment:{row.get('id')}"
@@ -22079,7 +22269,7 @@ def canvas_sync(user, fetch_list=None, base_url=None):
         for row in posts[:25]:
             if not isinstance(row, dict):
                 continue
-            title = str(row.get("title") or "").strip()
+            title = _lms_text(row.get("title"))
             if not title:
                 continue
             announcements.append({
@@ -22097,11 +22287,11 @@ def canvas_sync(user, fetch_list=None, base_url=None):
         for module in pages:
             if not isinstance(module, dict):
                 continue
-            module_name = str(module.get("name") or "")[:1000]
+            module_name = _lms_text(module.get("name"), 1000)
             for entry in (module.get("items") or [])[:80]:
                 if not isinstance(entry, dict):
                     continue
-                title = str(entry.get("title") or "").strip()
+                title = _lms_text(entry.get("title"))
                 kind = str(entry.get("type") or "").lower()
                 if not title or kind in {"subheader", "assignment"}:
                     continue

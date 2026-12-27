@@ -269,7 +269,6 @@ footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--fg-3);fo
     <div class="stat rv"><b>6</b><span>course pages, one workspace</span></div>
     <div class="stat rv"><b>4</b><span>AI passes per outline</span></div>
     <div class="stat rv"><b>{{ corpus_cases }}/{{ corpus_cases }}</b><span>grading patterns handled</span></div>
-    <div class="stat rv"><b>&lt;60s</b><span>from upload to your real grade</span></div>
   </div></div>
 
   <section class="band" id="sync"><div class="shell">
@@ -305,11 +304,11 @@ footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--fg-3);fo
         <div class="feed">
           <div class="feeditem"><span class="when">Today</span>
             <span class="what">Lab 7 report<small>SYSC 1006</small></span><span class="pill due">Due 6pm</span></div>
-          <div class="feeditem"><span class="when">Thu</span>
+          <div class="feeditem"><span class="when">{{ demo_weekday }}</span>
             <span class="what">Quiz 4 — Matrices<small>MATH 1104</small></span><span class="pill soon">3 days</span></div>
-          <div class="feeditem"><span class="when">Oct 18</span>
+          <div class="feeditem"><span class="when">{{ demo_midterm }}</span>
             <span class="what">Midterm<small>SYSC 1006</small></span><span class="pill">2 weeks</span></div>
-          <div class="feeditem"><span class="when">Oct 21</span>
+          <div class="feeditem"><span class="when">{{ demo_brief }}</span>
             <span class="what">Design brief<small>ECOR 1042</small></span><span class="pill">3 weeks</span></div>
         </div>
       </div>
@@ -323,7 +322,7 @@ footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--fg-3);fo
       <p class="rv">Best ten of twelve labs. A final you must reach 50% on whatever your total says. A second scheme that only opens above C-. Every calculator ignores these. Nexora extracts them and does the arithmetic properly.</p>
     </div>
     <div class="panel rv">
-      <div class="panel-head"><span>SYSC 1006 · outline.pdf</span><span>Confidence 100%</span></div>
+      <div class="panel-head"><span>SYSC 1006 · outline.pdf</span></div>
       <div class="xform">
         <div>
           <div class="src">To pass the course, students must pass the final examination (<mark>at least 50%</mark>), and achieve <mark>at least 4/10 on the lab component</mark>.

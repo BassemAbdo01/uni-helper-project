@@ -12,8 +12,14 @@
    reads as amber. */
 .cal{--c0:#E8A94A;--c1:#7892C8;--c2:#7FB08A;--c3:#C9705C;--c4:#B08FA8;--c5:#9BAF7E;--c6:#8FA6B2;--c7:#C4A47C}
 
-.monthnav{display:flex;align-items:center;gap:8px}
-.monthnav a,.monthnav button{display:grid;place-items:center;height:34px;border-radius:5px;
+/* The toolbar WRAPS; a button does not. Between about 860px and 1080px --
+   a laptop at a comfortable zoom, and no media query was watching -- six
+   buttons on one nowrap row were squeezed until each broke its own label
+   over two lines: "Sync to Google / Calendar", "Check / announcements",
+   "From a / screenshot". Same rule as the grid whose last column holds a
+   sentence: give the words a row rather than a column. */
+.monthnav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:10px}
+.monthnav a,.monthnav button{white-space:nowrap;display:grid;place-items:center;height:34px;border-radius:5px;
   border:1px solid var(--line-2);color:var(--fg-2);text-decoration:none;font-size:15px;
   background:var(--surface);font-family:inherit;cursor:pointer;
   transition:border-color .2s var(--ease),color .2s var(--ease)}
@@ -176,8 +182,16 @@
 .ev.done strong{text-decoration:line-through;text-decoration-thickness:1px}
 .ev:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
 .day.today .ev{background:var(--surface-3)}
+/* Two lines, and the second one FADES where it is cut. `-webkit-box` is
+   blockified inside a <button>, so -webkit-line-clamp clips but draws no
+   ellipsis: "Assignment 6 Final Report Submission and Peer Review" ended at
+   "Peer Rev" looking like the whole name of the thing. The mask is what
+   says there is more, and `title` above is how to read it. */
 .ev strong{display:block;font-size:11.5px;font-weight:500;line-height:1.3;
-  overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  max-height:2.6em}
+.ev strong.cut{-webkit-mask-image:linear-gradient(180deg,#000 55%,rgba(0,0,0,.25) 100%);
+  mask-image:linear-gradient(180deg,#000 55%,rgba(0,0,0,.25) 100%)}
 /* A month cell is narrow; truncating this to "SYSC2004 - Overd..." loses the
    half that matters, so it wraps onto a second line instead. */
 .ev small{display:block;font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:var(--fg-3);
@@ -423,7 +437,14 @@ dialog.sheet::backdrop{background:#0B0908cc}
                         data-time="{{ task.time }}" data-kind="{{ task.kind }}"
                         data-location="{{ task.location }}" data-notes="{{ task.notes }}"
                         data-imported="{{ '1' if task.imported else '' }}"
-                        data-link="{{ task.link }}">
+                        data-link="{{ task.link }}"
+                        {# A month cell fits two lines. The clamp cuts the rest
+                           off mid-word with no ellipsis -- `-webkit-box` is
+                           blockified inside a <button>, so line-clamp cannot
+                           draw one here -- and a title cut with no mark on it
+                           reads as the whole title. The fade below says there
+                           is more; this is how the student reads it. #}
+                        title="{{ task.title }}">
                   {% if task.major %}<span class="tag">{{ task.major }}</span>{% endif %}
                   <strong>{{ task.title }}</strong>
                   <small>{% if task.time %}<span class="t">{{ task.time }}</span> &middot; {% endif %}{% if task.course %}<span class="c">{{ task.course }}</span> &middot; {% endif %}{#
@@ -1441,6 +1462,21 @@ dialog.sheet::backdrop{background:#0B0908cc}
     document.querySelectorAll(`.ev[data-id="${CSS.escape(gone.id || '')}"]`).forEach(n => n.remove());
     showToast(`Deleted "${gone.title || 'event'}".`, restore);
   };
+
+  /* Mark the titles the cell actually cut, so only those fade. Measured, not
+     guessed from a character count: how much fits depends on the cell width,
+     which depends on the window. Re-measured on resize for the same reason. */
+  const markCutTitles = () => {
+    document.querySelectorAll('.ev strong').forEach(el => {
+      el.classList.toggle('cut', el.scrollHeight > el.clientHeight + 1);
+    });
+  };
+  markCutTitles();
+  let _cutTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(_cutTimer);
+    _cutTimer = setTimeout(markCutTitles, 120);
+  });
 })();
 </script>
 {% endblock %}

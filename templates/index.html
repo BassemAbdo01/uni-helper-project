@@ -550,7 +550,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line-2);border
           <p class="note">Training and service shells, kept out of your course
             list. If one of these is a real course, put it back.</p>
           {% for c in non_academic %}
-            <div class="nonacad-row" data-course="{{ c.course }}">
+            <div class="nonacad-row" data-course="{{ c.course }}" data-uid="{{ c.uid }}">
               <span><strong>{{ c.title }}</strong>{% if c.display_code %} <code>{{ c.display_code }}</code>{% endif %}{% if c.term %} <small>{{ c.term }}</small>{% endif %}</span>
               <button type="button" class="restore-course">Put back</button>
             </div>
@@ -1102,7 +1102,10 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line-2);border
       const res = await fetch(`/api/course/${encodeURIComponent(course)}/visibility`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'restore' })
+        // The row, not the code: a training shell states no code of its own,
+        // so every one of them carries the OTHER placeholder and restoring by
+        // code put all of them back at once.
+        body: JSON.stringify({ action: 'restore', uid: row?.dataset.uid || '' })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not put this course back.');

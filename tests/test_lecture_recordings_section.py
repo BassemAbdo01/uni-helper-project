@@ -274,11 +274,25 @@ def test_the_page_renders_the_four_sections_in_order(client):
 
 
 def test_the_stat_agrees_with_the_list(client):
-    """Four rows arrive as `lecture`; two of them are not teaching material.
-    A stat reading 4 above a list of 2 is the "37 courses in the extension, 11
-    on the dashboard" bug one screen down."""
+    """The stat beside the tab counts the rows the TAB renders.
+
+    This case used to expect 2 -- lectures plus recordings -- on the grounds
+    that Piazza and the integrity policy are not teaching material. They are
+    not, and `_material_section` is why they sit under their own heading.
+    But they sit under it ON THIS TAB: the sectioning can only ever MOVE a
+    row, never hide one, so the tab shows four and the box above it said
+    two. Production reported the same disagreement the other way round, 32
+    above a list of 31. Which number a student should believe is not a
+    question a page gets to leave open, and the rule this file already
+    states answers it: what the tab SHOWS.
+    """
     body = _workspace_with(client, [
         _item("1", "Lecture 3"), _item("2", "Lecture 3 Recording"),
         _item("3", "Piazza", module="Week 1"),
         _item("4", "Academic Integrity Policy", module="Week 1")])
-    assert "<small>Lectures</small><strong>2</strong>" in body
+    panel = body[body.index('data-panel="lectures"'):]
+    panel = panel[:panel.index("</article>")]
+    assert panel.count('<a class="item"') == 4
+    assert "<small>Lectures</small><strong>4</strong>" in body
+    # ...and the heading inside it still counts only the teaching material.
+    assert "<span>Lectures</span><em>1</em>" in panel
